@@ -327,6 +327,7 @@ showPage("login");
 });  
   
 
+
 async function approveTeacherApplication(teacherId,a){
   if(currentRole!=="school_director"||!profile)return;
 
@@ -355,11 +356,21 @@ async function approveTeacherApplication(teacherId,a){
       name:a.name,
       subject:a.subject,
       phone:a.phone,
-      teachingClasses:(a.teachingClasses||"")
-  .split(",")
-  .map(c=>c.trim())
-  .filter(Boolean),
-      classTeacherOf:a.classTeacherOf||[],
+
+      teachingClasses:Array.isArray(a.teachingClasses)
+        ? a.teachingClasses
+        : String(a.teachingClasses||"")
+            .split(",")
+            .map(c=>c.trim())
+            .filter(Boolean),
+
+      classTeacherOf:Array.isArray(a.classTeacherOf)
+        ? a.classTeacherOf
+        : String(a.classTeacherOf||"")
+            .split(",")
+            .map(c=>c.trim())
+            .filter(Boolean),
+
       createdAt:a.createdAt
     });
 
@@ -372,6 +383,7 @@ async function approveTeacherApplication(teacherId,a){
     alert("Ошибка одобрения: "+err.message);
   }
 }
+
 
 async function rejectTeacherApplication(teacherId,a){
   if(currentRole!=="school_director"||!profile)return;
