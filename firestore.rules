@@ -1,0 +1,143 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isPlatformAdmin() {
+      return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'platform_admin';
+    }
+    function isSchoolDirector(schoolId) {
+      return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'school_director'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId;
+    }
+    function isTeacherOfSchool(schoolId) {
+      return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId
+        && exists(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid));
+    }
+    function isClassTeacherOf(schoolId, className) {
+      return isTeacherOfSchool(schoolId)
+        && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.classTeacherOf is list
+        && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.classTeacherOf.hasAny([className]);
+    }
+    function canTeachGradeClass(schoolId, className) {
+      return isTeacherOfSchool(schoolId)
+        && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses is list
+        && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.classTeacherOf is list
+        && (get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses.hasAny([className])
+          || get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.classTeacherOf.hasAny([className]));
+    }
+    function isValidGradeRecord(schoolId) {
+      return request.resource.data.keys().hasAll(['schoolId','teacherId','studentId','studentName','className','subject','grade','date','topic','updatedAt'])
+        && request.resource.data.keys().hasOnly(['schoolId','teacherId','studentId','studentName','className','subject','grade','date','topic','updatedAt'])
+        && request.resource.data.schoolId == schoolId && request.resource.data.teacherId == request.auth.uid
+        && request.resource.data.studentId is string && request.resource.data.studentName is string && request.resource.data.className is string
+        && request.resource.data.subject == get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.subject
+        && request.resource.data.grade is int && request.resource.data.grade >= 1 && request.resource.data.grade <= 10
+        && request.resource.data.date is string && request.resource.data.topic is string && request.resource.data.updatedAt is string
+        && canTeachGradeClass(schoolId,request.resource.data.className)
+        && exists(/databases/$(database)/documents/schools/$(schoolId)/students/$(request.resource.data.studentId))
+        && get(/databases/$(database)/documents/schools/$(schoolId)/students/$(request.resource.data.studentId)).data.className == request.resource.data.className
+        && get(/databases/$(database)/documents/schools/$(schoolId)/students/$(request.resource.data.studentId)).data.name == request.resource.data.studentName;
+    }
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null
+        && existsAfter(/databases/$(database)/documents/teacherApplications/$(userId))
+        && getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.status == 'approved'
+        && isSchoolDirector(getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId)
+        && request.resource.data.keys().hasAll(['role','schoolId','name','email','status'])
+        && request.resource.data.keys().hasOnly(['role','schoolId','name','email','status'])
+        && request.resource.data.role == 'teacher'
+        && request.resource.data.schoolId == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId
+        && request.resource.data.name == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.name
+        && request.resource.data.email == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.email
+        && request.resource.data.status == 'active';
+      allow update, delete: if false;
+    }
+    match /schoolRequests/{requestId} {
+      allow create: if request.resource.data.keys().hasAll(['name','type','region','district','address','director','phone','status'])
+        && request.resource.data.keys().hasOnly(['name','type','region','district','address','director','phone','status'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.type is string
+        && request.resource.data.region is string && request.resource.data.district is string && request.resource.data.district.size() > 0
+        && request.resource.data.address is string && request.resource.data.director is string && request.resource.data.director.size() > 0
+        && request.resource.data.phone is string && request.resource.data.status == 'pending';
+      allow read: if isPlatformAdmin();
+      allow update: if isPlatformAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['approved','rejected'];
+      allow delete: if false;
+    }
+    match /publicSchools/{schoolId} {
+      allow read: if true;
+      allow create, update: if isPlatformAdmin()
+        && request.resource.data.keys().hasAll(['name','region','district']) && request.resource.data.keys().hasOnly(['name','region','district'])
+        && request.resource.data.name is string && request.resource.data.region is string && request.resource.data.district is string;
+      allow delete: if false;
+    }
+    match /teacherApplications/{teacherId} {
+      allow create: if request.auth != null && request.auth.uid == teacherId
+        && request.resource.data.keys().hasAll(['name','email','schoolId','subject','teachingClasses','classTeacherOf','phone','status','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','email','schoolId','subject','teachingClasses','classTeacherOf','phone','status','createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.email == request.auth.token.email
+        && request.resource.data.schoolId is string && exists(/databases/$(database)/documents/publicSchools/$(request.resource.data.schoolId))
+        && request.resource.data.subject is string && request.resource.data.subject.size() > 0
+        && request.resource.data.teachingClasses is list && request.resource.data.teachingClasses.size() <= 20
+        && request.resource.data.classTeacherOf is list && request.resource.data.classTeacherOf.size() <= 20
+        && request.resource.data.phone is string && request.resource.data.status == 'pending' && request.resource.data.createdAt is string;
+      allow get: if request.auth != null && (request.auth.uid == teacherId || isSchoolDirector(resource.data.schoolId));
+      allow list: if isSchoolDirector(resource.data.schoolId);
+      allow update: if isSchoolDirector(resource.data.schoolId) && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status in ['approved','rejected'];
+      allow delete: if false;
+    }
+    match /schools/{schoolId} {
+      allow read: if isPlatformAdmin() || isSchoolDirector(schoolId);
+      allow create, update: if isPlatformAdmin()
+        && request.resource.data.keys().hasAll(['name','type','region','district','address','director','phone','status','requestId'])
+        && request.resource.data.keys().hasOnly(['name','type','region','district','address','director','phone','status','requestId'])
+        && request.resource.data.name is string && request.resource.data.status == 'approved' && request.resource.data.requestId == schoolId;
+      allow delete: if false;
+      match /students/{studentId} {
+        allow read: if isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId)
+          && (isClassTeacherOf(schoolId,resource.data.className)
+            || (get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses is list
+              && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses.hasAny([resource.data.className]))));
+        allow create: if (isSchoolDirector(schoolId) || isClassTeacherOf(schoolId,request.resource.data.className))
+          && request.resource.data.keys().hasAll(['name','className','parentPhone','createdAt'])
+          && request.resource.data.keys().hasOnly(['name','className','parentPhone','createdAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.className is string && request.resource.data.className.size() > 0
+          && request.resource.data.parentPhone is string && request.resource.data.createdAt is string;
+        allow update: if (isSchoolDirector(schoolId) || (isClassTeacherOf(schoolId,resource.data.className) && isClassTeacherOf(schoolId,request.resource.data.className)))
+          && request.resource.data.keys().hasAll(['name','className','parentPhone','createdAt'])
+          && request.resource.data.keys().hasOnly(['name','className','parentPhone','createdAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.className is string && request.resource.data.className.size() > 0
+          && request.resource.data.parentPhone is string && request.resource.data.createdAt is string;
+        allow delete: if isSchoolDirector(schoolId) || isClassTeacherOf(schoolId,resource.data.className);
+      }
+      match /teachers/{teacherId} {
+        allow read: if isPlatformAdmin() || isSchoolDirector(schoolId) || (request.auth != null && request.auth.uid == teacherId
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId);
+        allow create, update: if isSchoolDirector(schoolId)
+          && request.resource.data.keys().hasAll(['name','subject','phone','teachingClasses','createdAt','classTeacherOf'])
+          && request.resource.data.keys().hasOnly(['name','subject','phone','teachingClasses','createdAt','classTeacherOf'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.subject is string && request.resource.data.subject.size() > 0 && request.resource.data.phone is string
+          && request.resource.data.teachingClasses is list && request.resource.data.teachingClasses.size() <= 20
+          && request.resource.data.teachingClasses.toSet().size() == request.resource.data.teachingClasses.size()
+          && request.resource.data.createdAt is string && request.resource.data.classTeacherOf is list && request.resource.data.classTeacherOf.size() <= 20;
+        allow delete: if false;
+      }
+      match /grades/{gradeId} {
+        allow read: if isPlatformAdmin() || isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId) && resource.data.teacherId == request.auth.uid);
+        allow create: if isTeacherOfSchool(schoolId) && isValidGradeRecord(schoolId);
+        allow update: if isTeacherOfSchool(schoolId) && resource.data.teacherId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['grade','topic','updatedAt']) && isValidGradeRecord(schoolId);
+        allow delete: if false;
+      }
+    }
+  }
+}
