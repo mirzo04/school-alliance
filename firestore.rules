@@ -23,6 +23,8 @@ service cloud.firestore {
     }
     function canTeachGradeClass(schoolId, className) {
       return isTeacherOfSchool(schoolId)
+        && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses is list
+        && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.classTeacherOf is list
         && (get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses.hasAny([className])
           || get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.classTeacherOf.hasAny([className]));
     }
@@ -99,7 +101,8 @@ service cloud.firestore {
       match /students/{studentId} {
         allow read: if isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId)
           && (isClassTeacherOf(schoolId,resource.data.className)
-            || get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses.hasAny([resource.data.className])));
+            || (get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses is list
+              && get(/databases/$(database)/documents/schools/$(schoolId)/teachers/$(request.auth.uid)).data.teachingClasses.hasAny([resource.data.className]))));
         allow create: if (isSchoolDirector(schoolId) || isClassTeacherOf(schoolId,request.resource.data.className))
           && request.resource.data.keys().hasAll(['name','className','parentPhone','createdAt'])
           && request.resource.data.keys().hasOnly(['name','className','parentPhone','createdAt'])
