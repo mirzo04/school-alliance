@@ -171,9 +171,9 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 </section>
   <section class="page panel" id="page-students" hidden>
   <h2>Ученики школы</h2>
-  <p class="muted">Добавление и управление учениками вашей школы.</p>
+  <p class="muted" id="studentsDescription">Просмотр учеников, классов и классных руководителей.</p>
 
-  <form id="studentForm">
+  <form id="studentForm" hidden>
     <label>ФИО ученика</label>
     <input id="studentName" type="text" required placeholder="Введите ФИО">
 
@@ -756,6 +756,11 @@ async function loadStudents(){
   if(!profile||!profile.schoolId)return;
   const schoolId=profile.schoolId;
   const isDirector=currentRole==="school_director";
+  const canManageStudents=currentRole==="teacher"&&homeroomClasses.length>0;
+  $("studentForm").hidden=!canManageStudents;
+  $("studentsDescription").textContent=isDirector
+    ?"Только просмотр: ученики, их классы и классные руководители."
+    :"Добавление, редактирование и удаление учеников доступны только в ваших классах классного руководства.";
   const homeroomClasses=Array.isArray(currentTeacherData?.classTeacherOf)
     ? [...new Set(currentTeacherData.classTeacherOf.map(x=>String(x).trim()).filter(Boolean))]
     : [];
@@ -781,10 +786,17 @@ async function loadStudents(){
       snap.docs.map(d=>String(d.data().className||"").trim()).filter(Boolean)
     );
 
+    const classTeacherByClass={};
     if(isDirector){
       const teachersSnap=await getDocs(collection(db,"schools",schoolId,"teachers"));
       teachersSnap.forEach(teacherDoc=>{
         const teacher=teacherDoc.data();
+        if(Array.isArray(teacher.classTeacherOf)){
+          teacher.classTeacherOf.forEach(value=>{
+            const className=String(value||"").trim();
+            if(className)classTeacherByClass[className]=teacher.name||"Не указан";
+          });
+        }
         for(const field of ["teachingClasses","classTeacherOf"]){
           if(Array.isArray(teacher[field])){
             teacher[field].forEach(value=>{
@@ -821,11 +833,11 @@ async function loadStudents(){
           return `<article class="card">
             <p><strong>${esc(s.name)}</strong></p>
             <p>Класс: ${esc(s.className)}</p>
-            <p>Телефон родителя: ${esc(s.parentPhone||"Не указан")}</p>
-            <div class="actions">
+            ${isDirector?`<p>Классный руководитель: ${esc(classTeacherByClass[s.className]||"Не назначен")}</p>`:""}
+            ${canManageStudents?`<div class="actions">
               <button type="button" class="primary" data-edit-student="${esc(d.id)}">Редактировать</button>
               <button type="button" class="danger" data-delete-student="${esc(d.id)}">Удалить</button>
-            </div>
+            </div>`:""}
           </article>`;
         }).join("");
 
@@ -840,6 +852,10 @@ $("studentsList").onclick=async e=>{
   const deleteButton=e.target.closest("[data-delete-student]");
   const editButton=e.target.closest("[data-edit-student]");
   if(!deleteButton&&!editButton)return;
+  if(currentRole!=="teacher"||!currentTeacherData?.classTeacherOf?.length){
+    alert("Управлять учениками может только классный руководитель своего класса.");
+    return;
+  }
   const schoolId=profile.schoolId;
   const studentId=deleteButton?deleteButton.dataset.deleteStudent:editButton.dataset.editStudent;
   if(deleteButton){
@@ -1039,6 +1055,10 @@ await addDoc(collection(db,"schools",id,"teachers"),{
 });
 $("studentForm").addEventListener("submit", async e=>{
   e.preventDefault();
+  if(currentRole!=="teacher"||!currentTeacherData?.classTeacherOf?.length){
+    alert("Добавлять учеников может только классный руководитель своего класса.");
+    return;
+  }
   if(!profile||!profile.schoolId)return;
   const schoolId=profile.schoolId;
   const name=$("studentName").value.trim();
