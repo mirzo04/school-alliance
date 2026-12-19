@@ -214,6 +214,29 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
   <div id="teacherStudents">
     Здесь будет список ваших учеников.
   </div>
+
+  <hr>
+  <h3>Электронный журнал</h3>
+  <p class="muted">Выберите класс и дату, затем выставьте каждому ученику оценку от 1 до 10.</p>
+  <div class="grid">
+    <div>
+      <label for="gradebookClass">Класс</label>
+      <select id="gradebookClass"><option value="">Сначала загрузите классы</option></select>
+    </div>
+    <div>
+      <label for="gradebookDate">Дата урока</label>
+      <input id="gradebookDate" type="date">
+    </div>
+  </div>
+  <label for="gradebookTopic">Тема урока</label>
+  <input id="gradebookTopic" maxlength="160" placeholder="Например: Линейные уравнения">
+  <div id="gradebookStudents" class="muted">Выберите класс для загрузки учеников.</div>
+  <div class="actions">
+    <button type="button" class="primary" id="saveGradesButton">Сохранить оценки</button>
+  </div>
+  <p id="gradebookStatus" class="status" hidden></p>
+  <h3>Оценки за выбранную дату</h3>
+  <div id="gradebookSavedList" class="muted">Выберите класс и дату.</div>
 </section>
 
 </main><footer>School Alliance · Tajikistan</footer>
@@ -223,7 +246,7 @@ import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,onAuth
 import {getFirestore,doc,getDoc,collection,getDocs,addDoc,setDoc,updateDoc,writeBatch,query,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 const firebaseConfig={ apiKey : "AIzaSyAdeyckAslRrHKhTUxLWc5JfcmBB20TIhA" ,authDomain:"school-alliance.firebaseapp.com",projectId:"school-alliance",storageBucket:"school-alliance.firebasestorage.app",messagingSenderId:"30999952290",appId:"1:30999952290:web:d5280c5684a43ee4c4d0fb",measurementId:"G-V58LWRHG7G"};
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
-const $=id=>document.getElementById(id);let currentUser=null,currentRole=null,profile=null,lang="ru";
+const $=id=>document.getElementById(id);let currentUser=null,currentRole=null,profile=null,lang="ru",currentTeacherData=null;
 
 const dict={
   ru:{
@@ -986,6 +1009,126 @@ $("studentForm").addEventListener("submit", async e=>{
     status("studentsError","Не удалось добавить ученика: "+err.message);
   }
 });
+
+// Электронный журнал: оценки хранятся отдельно в schools/{schoolId}/grades.
+function localDateString(){
+  const d=new Date();
+  const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,"0"),day=String(d.getDate()).padStart(2,"0");
+  return y+"-"+m+"-"+day;
+}
+function gradebookClasses(){
+  const teaching=Array.isArray(currentTeacherData?.teachingClasses)?currentTeacherData.teachingClasses:[];
+  const homeroom=Array.isArray(currentTeacherData?.classTeacherOf)?currentTeacherData.classTeacherOf:[];
+  return [...new Set([...teaching,...homeroom].map(x=>String(x).trim()).filter(Boolean))].sort();
+}
+async function loadGradebook(){
+  if(currentRole!=="teacher"||!profile?.schoolId)return;
+  const className=$("gradebookClass").value;
+  const date=$("gradebookDate").value;
+  if(!className||!date){
+    $("gradebookStudents").textContent="Выберите класс и дату.";
+    return;
+  }
+  $("gradebookStudents").textContent="Загружаем учеников…";
+  $("gradebookSavedList").textContent="Загружаем оценки…";
+  try{
+    const studentsSnap=await getDocs(query(
+      collection(db,"schools",profile.schoolId,"students"),
+      where("className","==",className)
+    ));
+    const gradesSnap=await getDocs(query(
+      collection(db,"schools",profile.schoolId,"grades"),
+      where("className","==",className),
+      where("teacherId","==",currentUser.uid)
+    ));
+    const dayGrades=gradesSnap.docs.map(d=>({id:d.id,...d.data()})).filter(g=>g.date===date&&g.subject===(currentTeacherData.subject||""));
+    const byStudent=new Map(dayGrades.map(g=>[g.studentId,g]));
+    const students=studentsSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ru"));
+    if(!students.length){
+      $("gradebookStudents").textContent="В этом классе пока нет учеников.";
+    }else{
+      $("gradebookStudents").innerHTML=students.map(st=>{
+        const old=byStudent.get(st.id);
+        return '<div class="card grade-row" data-student-id="'+esc(st.id)+'">'+
+          '<p><strong>'+esc(st.name||"Без имени")+'</strong></p>'+
+          '<label>Оценка (1–10)</label>'+
+          '<input class="grade-value" type="number" min="1" max="10" step="1" inputmode="numeric" value="'+(old?esc(old.grade):"")+'" placeholder="От 1 до 10">'+
+          '</div>';
+      }).join("");
+    }
+    $("gradebookSavedList").innerHTML=dayGrades.length
+      ?dayGrades.sort((a,b)=>String(a.studentName).localeCompare(String(b.studentName),"ru")).map(g=>'<article class="card"><strong>'+esc(g.studentName)+'</strong><p>Оценка: '+esc(g.grade)+'/10</p><p>Тема: '+esc(g.topic||"—")+'</p></article>').join("")
+      :"За эту дату оценок пока нет.";
+    $("gradebookStatus").hidden=true;
+  }catch(err){
+    $("gradebookStudents").textContent="Не удалось загрузить журнал: "+err.message;
+    status("gradebookStatus","Проверьте правила доступа Firestore для раздела schools/{schoolId}/grades: "+err.message);
+  }
+}
+function setupGradebook(teacherData){
+  currentTeacherData=teacherData;
+  const select=$("gradebookClass");
+  const classes=gradebookClasses();
+  select.innerHTML=classes.length
+    ?classes.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join("")
+    :'<option value="">Нет назначенных предметных классов</option>';
+  $("gradebookDate").value=localDateString();
+  $("saveGradesButton").disabled=!classes.length;
+  if(classes.length)loadGradebook();
+  else $("gradebookStudents").textContent="Директору нужно назначить вам предметные классы.";
+}
+$("gradebookClass").addEventListener("change",loadGradebook);
+$("gradebookDate").addEventListener("change",loadGradebook);
+$("saveGradesButton").addEventListener("click",async()=>{
+  if(currentRole!=="teacher"||!profile?.schoolId||!currentTeacherData)return;
+  const className=$("gradebookClass").value,date=$("gradebookDate").value;
+  if(!className||!date){status("gradebookStatus","Выберите класс и дату.");return;}
+  const rows=[...document.querySelectorAll("#gradebookStudents .grade-row")];
+  if(!rows.length){status("gradebookStatus","В выбранном классе нет учеников.");return;}
+  const entries=[];
+  for(const row of rows){
+    const raw=row.querySelector(".grade-value").value.trim();
+    if(!raw)continue;
+    const grade=Number(raw);
+    if(!Number.isInteger(grade)||grade<1||grade>10){
+      status("gradebookStatus","Каждая оценка должна быть целым числом от 1 до 10.");
+      return;
+    }
+    const studentName=row.querySelector("strong").textContent;
+    entries.push({studentId:row.dataset.studentId,studentName,grade});
+  }
+  if(!entries.length){status("gradebookStatus","Введите хотя бы одну оценку.");return;}
+  const topic=$("gradebookTopic").value.trim();
+  $("saveGradesButton").disabled=true;
+  status("gradebookStatus","Сохраняем оценки…");
+  try{
+    const batch=writeBatch(db);
+    const gradesRef=collection(db,"schools",profile.schoolId,"grades");
+    entries.forEach(entry=>{
+      const ref=doc(gradesRef,date+"_"+currentUser.uid+"_"+entry.studentId);
+      batch.set(ref,{
+        schoolId:profile.schoolId,
+        teacherId:currentUser.uid,
+        studentId:entry.studentId,
+        studentName:entry.studentName,
+        className,
+        subject:currentTeacherData.subject||"",
+        grade:entry.grade,
+        date,
+        topic,
+        updatedAt:new Date().toISOString()
+      });
+    });
+    await batch.commit();
+    status("gradebookStatus","Оценки сохранены.");
+    await loadGradebook();
+  }catch(err){
+    status("gradebookStatus","Не удалось сохранить оценки. Возможно, ещё не настроены правила Firestore для журнала: "+err.message);
+  }finally{
+    $("saveGradesButton").disabled=false;
+  }
+});
+
 onAuthStateChanged(auth,async user=>{
   currentUser=user;
   currentRole=null;
@@ -1062,6 +1205,7 @@ onAuthStateChanged(auth,async user=>{
         "Данные учителя не найдены.";
     }else{
       const teacherData = teacherSnap.data();
+      setupGradebook(teacherData);
 
       $("teacherClasses").style.whiteSpace="pre-line";
 
