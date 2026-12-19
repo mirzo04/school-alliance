@@ -6,37 +6,68 @@ const {getFirestore} = require("firebase-admin/firestore");
 initializeApp();
 
 exports.deleteTeacherAccount = onCall({region: "us-central1"}, async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Требуется вход директора.");
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Требуется вход директора.");
+  }
+
   const teacherId = request.data && request.data.teacherId;
-  if (typeof teacherId !== "string" || !teacherId.trim()) throw new HttpsError("invalid-argument", "Не указан идентификатор учителя.");
-  if (teacherId === request.auth.uid) throw new HttpsError("failed-precondition", "Нельзя удалить собственную учётную запись.");
+  if (typeof teacherId !== "string" || !teacherId.trim()) {
+    throw new HttpsError("invalid-argument", "Не указан идентификатор учителя.");
+  }
+  if (teacherId === request.auth.uid) {
+    throw new HttpsError("failed-precondition", "Нельзя удалить собственную учётную запись.");
+  }
 
   const db = getFirestore();
   const directorSnap = await db.doc("users/" + request.auth.uid).get();
   if (!directorSnap.exists || directorSnap.data().role !== "school_director" || !directorSnap.data().schoolId) {
     throw new HttpsError("permission-denied", "Удалять учителей может только директор школы.");
   }
+
   const schoolId = directorSnap.data().schoolId;
   const teacherRef = db.doc("schools/" + schoolId + "/teachers/" + teacherId);
   const teacherSnap = await teacherRef.get();
-  if (!teacherSnap.exists) throw new HttpsError("not-found", "Учитель не найден в вашей школе.");
+  if (!teacherSnap.exists) {
+    throw new HttpsError("not-found", "Учитель не найден в вашей школе.");
+  }
+
   const userRef = db.doc("users/" + teacherId);
   const userSnap = await userRef.get();
   if (!userSnap.exists || userSnap.data().role !== "teacher" || userSnap.data().schoolId !== schoolId) {
     throw new HttpsError("permission-denied", "Учётная запись не относится к вашей школе.");
   }
 
+  const auth = getAuth();
+
+  // Сначала блокируем вход. Если удаление документов не удастся,
+  // аккаунт останется заблокированным, и операцию можно безопасно повторить.
   try {
-    await getAuth().updateUser(teacherId, {disabled: true});
-    await getAuth().deleteUser(teacherId);
+    await auth.updateUser(teacherId, {disabled: true});
   } catch (error) {
-    if (error.code !== "auth/user-not-found") throw new HttpsError("internal", "Не удалось отключить или удалить вход учителя: " + error.message);
+    if (error.code !== "auth/user-not-found") {
+      throw new HttpsError("internal", "Не удалось временно отключить вход учителя: " + error.message);
+    }
   }
 
+  // Удаляем связанные документы одной атомарной операцией Firestore.
   const batch = db.batch();
   batch.delete(teacherRef);
   batch.delete(userRef);
   batch.delete(db.doc("teacherApplications/" + teacherId));
   await batch.commit();
+
+  // Удаляем Auth-пользователя после успешного удаления документов.
+  // Если он уже отсутствует, цель операции всё равно достигнута.
+  try {
+    await auth.deleteUser(teacherId);
+  } catch (error) {
+    if (error.code !== "auth/user-not-found") {
+      throw new HttpsError(
+        "internal",
+        "Данные учителя удалены, но заблокированная учётная запись Firebase Authentication не удалена. Повторите удаление или обратитесь к администратору."
+      );
+    }
+  }
+
   return {success: true, teacherId};
 });
