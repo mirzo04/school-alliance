@@ -47,10 +47,11 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['role','schoolId','name','email','status'])
         && request.resource.data.status == 'active'
         && (
-          (request.auth != null && request.auth.uid == userId
-            && existsAfter(/databases/$(database)/documents/teacherApplications/$(userId))
+          (existsAfter(/databases/$(database)/documents/teacherApplications/$(userId))
             && getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.status == 'approved'
             && isSchoolDirector(getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId)
+            && existsAfter(/databases/$(database)/documents/schools/$(getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId)/teachers/$(userId))
+            && getAfter(/databases/$(database)/documents/schools/$(getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId)/teachers/$(userId)).data.name == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.name
             && request.resource.data.role == 'teacher'
             && request.resource.data.schoolId == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId
             && request.resource.data.name == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.name
