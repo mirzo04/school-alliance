@@ -550,22 +550,30 @@ async function loadPublicSchools(){
 document.querySelector('[data-page="teacher-register"]').addEventListener("click",loadPublicSchools);
 document.querySelector('[data-page="director-register"]').addEventListener("click",loadPublicSchools);
   
-document.querySelectorAll(".tab[data-page]").forEach(b=>b.addEventListener("click",()=>{
-  let p=b.dataset.page;
+document.querySelectorAll(".tab[data-page]").forEach(b=>b.addEventListener("click",async()=>{
+  const p=b.dataset.page;
+
   if(p==="admin"&&currentRole!=="platform_admin")return;
   if((p==="director"||p==="teachers")&&currentRole!=="school_director")return;
-  if(p==="students"&&currentRole!=="school_director"&&!(currentRole==="teacher"&&currentTeacherData?.classTeacherOf?.length))return;
+
+  if(p==="students"){
+    const homerooms=Array.isArray(currentTeacherData?.classTeacherOf)
+      ? currentTeacherData.classTeacherOf.filter(Boolean) : [];
+    if(currentRole!=="school_director"&&!(currentRole==="teacher"&&homerooms.length))return;
+    showPage("students");
+    $("studentForm").hidden=!(currentRole==="teacher"&&homerooms.length);
+    await loadStudents();
+    return;
+  }
 
   showPage(p);
-
   if(p==="admin"){
-  loadAdmin();
-  loadDirectors();
-  loadDirectorApplicationsAdmin();
-}
-if(p==="director")loadDirector();
-if(p==="teachers")loadTeachers();
-if(p==="students")loadStudents();
+    loadAdmin();
+    loadDirectors();
+    loadDirectorApplicationsAdmin();
+  }
+  if(p==="director")loadDirector();
+  if(p==="teachers")loadTeachers();
 }));
 $("languageButton").addEventListener("click",()=>{lang=lang==="ru"?"tj":"ru";$("languageButton").textContent=lang==="ru"?"Тоҷикӣ":"Русский";document.documentElement.lang=lang==="ru"?"ru":"tg";});
 
@@ -822,9 +830,10 @@ async function loadStudents(){
   if(!profile||!profile.schoolId)return;
   const schoolId=profile.schoolId;
   const isDirector=currentRole==="school_director";
-  const homeroomClasses=Array.isArray(currentTeacherData?.classTeacherOf)
-    ? [...new Set(currentTeacherData.classTeacherOf.map(x=>String(x).trim()).filter(Boolean))]
-    : [];
+  const rawHomerooms=currentTeacherData?.classTeacherOf;
+  const homeroomValues=Array.isArray(rawHomerooms)?rawHomerooms:
+    (typeof rawHomerooms==="string"?rawHomerooms.split(","):[]);
+  const homeroomClasses=[...new Set(homeroomValues.map(x=>String(x).trim()).filter(Boolean))];
   const canManageStudents=currentRole==="teacher"&&homeroomClasses.length>0;
   $("studentForm").hidden=!canManageStudents;
   $("studentsDescription").textContent=isDirector
