@@ -1017,8 +1017,9 @@ function localDateString(){
   return y+"-"+m+"-"+day;
 }
 function gradebookClasses(){
-  const list=Array.isArray(currentTeacherData?.teachingClasses)?currentTeacherData.teachingClasses:[];
-  return [...new Set(list.map(x=>String(x).trim()).filter(Boolean))].sort();
+  const teaching=Array.isArray(currentTeacherData?.teachingClasses)?currentTeacherData.teachingClasses:[];
+  const homeroom=Array.isArray(currentTeacherData?.classTeacherOf)?currentTeacherData.classTeacherOf:[];
+  return [...new Set([...teaching,...homeroom].map(x=>String(x).trim()).filter(Boolean))].sort();
 }
 async function loadGradebook(){
   if(currentRole!=="teacher"||!profile?.schoolId)return;
