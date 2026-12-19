@@ -20,7 +20,8 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 <button class="tab active" data-page="register">Регистрация школы</button>
 <button class="tab" data-page="about">О проекте</button>
 <button class="tab" data-page="login">Вход</button>
-  <button class="tab" data-page="teacher-register">Регистрация учителя</button>
+  <button class="tab" data-page="director-register">Регистрация директора</button>
+<button class="tab" data-page="teacher-register">Регистрация учителя</button>
 <button class="tab" data-page="admin" id="tabAdmin" hidden>Администратор</button>
 <button class="tab" data-page="director" id="tabDirector" hidden>Кабинет директора</button>
 <button class="tab" data-page="teachers" id="tabTeachers" hidden>Учителя</button>
@@ -40,6 +41,18 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 <div class="actions"><button class="primary" type="submit">Отправить заявку</button></div></form>
 <p id="registrationStatus" class="status" hidden></p></section>
   
+<section class="page panel" id="page-director-register" hidden>
+<h2>Регистрация директора школы</h2>
+<p class="muted">Выберите школу, добавленную главным администратором. Доступ к кабинету появится после подтверждения заявки.</p>
+<form id="directorRegisterForm">
+<label for="newDirectorName">ФИО директора *</label><input id="newDirectorName" required maxlength="160">
+<label for="newDirectorEmail">Электронная почта *</label><input id="newDirectorEmail" type="email" required autocomplete="email">
+<label for="newDirectorPassword">Пароль *</label><input id="newDirectorPassword" type="password" required minlength="6" autocomplete="new-password">
+<label for="newDirectorPhone">Телефон *</label><input id="newDirectorPhone" type="tel" required maxlength="40">
+<label for="newDirectorSchool">Ваша школа *</label><select id="newDirectorSchool" required><option value="">Загрузка списка школ…</option></select>
+<div class="actions"><button class="primary" type="submit">Отправить заявку</button></div>
+</form><p id="directorRegistrationStatus" class="status" hidden></p>
+</section>
 <section class="page panel" id="page-teacher-register" hidden>
   <h2>Регистрация учителя</h2>
   <p class="muted">Заполните заявку. После отправки директор вашей школы должен её подтвердить.</p>
@@ -113,8 +126,18 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 
   <p id="adminError" class="status" hidden></p>
 
-  <h3>Директора школ</h3>
-  <div id="directorsList" class="muted">Загрузка директоров…</div>
+  <h3>Добавить школу</h3>
+<form id="adminAddSchoolForm">
+<label for="adminSchoolName">Название школы *</label><input id="adminSchoolName" required maxlength="160">
+<label for="adminSchoolType">Тип учреждения</label><select id="adminSchoolType"><option>Средняя школа</option><option>Лицей</option><option>Гимназия</option><option>Колледж</option><option>Другое</option></select>
+<label for="adminSchoolRegion">Регион / город *</label><select id="adminSchoolRegion" required><option value="">Выберите регион</option><option>Душанбе</option><option>Согдийская область</option><option>Хатлонская область</option><option>ГБАО</option><option>Районы республиканского подчинения</option></select>
+<label for="adminSchoolDistrict">Район *</label><input id="adminSchoolDistrict" required maxlength="120">
+<label for="adminSchoolAddress">Адрес</label><input id="adminSchoolAddress" maxlength="300">
+<div class="actions"><button class="primary" type="submit">Добавить школу</button></div>
+</form><p id="adminAddSchoolStatus" class="status" hidden></p>
+<h3>Заявки директоров</h3><div id="directorApplicationsAdminList" class="muted">Загрузка заявок…</div>
+<p id="directorApplicationsAdminError" class="status" hidden></p>
+<h3>Директора школ</h3><div id="directorsList" class="muted">Загрузка директоров…</div>
   <p id="directorsError" class="status" hidden></p>
 </section>
 
@@ -305,6 +328,20 @@ const t=k=>dict[lang][k]||dict.ru[k]||k;
 function status(id,msg,hide=false){$(id).textContent=msg;$(id).hidden=hide;}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function showPage(name){document.querySelectorAll(".page").forEach(p=>p.hidden=p.id!=="page-"+name);document.querySelectorAll(".tab[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===name));}
+$("directorRegisterForm").addEventListener("submit",async e=>{
+e.preventDefault();
+const name=$("newDirectorName").value.trim(),email=$("newDirectorEmail").value.trim(),password=$("newDirectorPassword").value,phone=$("newDirectorPhone").value.trim(),schoolId=$("newDirectorSchool").value;
+if(!schoolId){status("directorRegistrationStatus","Выберите школу.");return;}
+const b=$("directorRegisterForm").querySelector('[type="submit"]');b.disabled=true;
+try{
+status("directorRegistrationStatus","Создаём аккаунт и отправляем заявку…");
+const credential=await createUserWithEmailAndPassword(auth,email,password);
+await setDoc(doc(db,"directorApplications",credential.user.uid),{name,email:credential.user.email,phone,schoolId,status:"pending",createdAt:new Date().toISOString()});
+await signOut(auth);$("directorRegisterForm").reset();
+status("authStatus","Заявка директора отправлена. Ожидайте подтверждения главного администратора.");showPage("login");
+}catch(err){status("directorRegistrationStatus","Ошибка: "+err.message);}finally{b.disabled=false;}
+});
+
 $("teacherRegisterForm").addEventListener("submit",async e=>{
   e.preventDefault();
 
@@ -495,42 +532,24 @@ async function loadTeacherApplications(){
   
   
 async function loadPublicSchools(){
-  const select=$("newTeacherSchool");
-  if(!select)return;
-
-  select.innerHTML='<option value="">Загрузка школ…</option>';
-
+  const selects=[$("newTeacherSchool"),$("newDirectorSchool")].filter(Boolean);
+  if(!selects.length)return;
+  selects.forEach(s=>s.innerHTML='<option value="">Загрузка школ…</option>');
   try{
     const snap=await getDocs(collection(db,"publicSchools"));
-
-    select.innerHTML='<option value="">Выберите школу</option>';
-
-    snap.forEach(d=>{
-      const s=d.data();
-      const option=document.createElement("option");
-
-      option.value=d.id;
-      option.textContent=[
-        s.name,
-        s.region,
-        s.district
-      ].filter(Boolean).join(" — ");
-
-      select.appendChild(option);
+    selects.forEach(select=>{
+      select.innerHTML='<option value="">Выберите школу</option>';
+      snap.forEach(d=>{const s=d.data(),o=document.createElement("option");o.value=d.id;o.textContent=[s.name,s.region,s.district].filter(Boolean).join(" — ");select.appendChild(o);});
+      if(snap.empty)select.innerHTML='<option value="">Пока нет добавленных школ</option>';
     });
-
-    if(snap.empty){
-      select.innerHTML='<option value="">Пока нет подтверждённых школ</option>';
-    }
-
   }catch(err){
-    select.innerHTML='<option value="">Не удалось загрузить школы</option>';
+    selects.forEach(s=>s.innerHTML='<option value="">Не удалось загрузить школы</option>');
     status("teacherRegistrationStatus","Ошибка загрузки школ: "+err.message);
   }
 }
 
-document.querySelector('[data-page="teacher-register"]')
-  .addEventListener("click",loadPublicSchools);
+document.querySelector('[data-page="teacher-register"]').addEventListener("click",loadPublicSchools);
+document.querySelector('[data-page="director-register"]').addEventListener("click",loadPublicSchools);
   
 document.querySelectorAll(".tab[data-page]").forEach(b=>b.addEventListener("click",()=>{
   let p=b.dataset.page;
@@ -543,6 +562,7 @@ document.querySelectorAll(".tab[data-page]").forEach(b=>b.addEventListener("clic
   if(p==="admin"){
   loadAdmin();
   loadDirectors();
+  loadDirectorApplicationsAdmin();
 }
 if(p==="director")loadDirector();
 if(p==="teachers")loadTeachers();
@@ -558,6 +578,20 @@ $("loginForm").addEventListener("submit",async e=>{e.preventDefault();let b=$("l
 $("logoutButton").addEventListener("click",async()=>{try{await signOut(auth);}catch(err){status("authStatus","Ошибка выхода: "+err.message);}});
 
 function card(id,d,actions=false){let s=d.status==="approved"?t("approved"):d.status==="rejected"?t("rejected"):t("pending");return `<article class="card"><p><strong>${esc(d.name)}</strong></p><p>${esc(d.type)} · ${esc(d.region)} · ${esc(d.district)}</p><p>${esc(d.director)} · ${esc(d.phone)}</p>${d.address?`<p>${esc(d.address)}</p>`:""}<p>${esc(s)}</p>${actions?`<div class="actions"><button class="primary" data-approve="${esc(id)}">${esc(t("approve"))}</button><button class="danger" data-reject="${esc(id)}">${esc(t("reject"))}</button></div>`:""}</article>`;}
+$("adminAddSchoolForm").addEventListener("submit",async e=>{
+e.preventDefault();if(currentRole!=="platform_admin")return;
+const b=$("adminAddSchoolForm").querySelector('[type="submit"]');b.disabled=true;
+try{
+const name=$("adminSchoolName").value.trim(),region=$("adminSchoolRegion").value,district=$("adminSchoolDistrict").value.trim();
+if(!name||!region||!district)throw Error("Заполните название, регион и район.");
+const schoolRef=doc(collection(db,"schools")),schoolId=schoolRef.id,batch=writeBatch(db);
+batch.set(schoolRef,{name,type:$("adminSchoolType").value,region,district,address:$("adminSchoolAddress").value.trim(),director:"",phone:"",status:"approved",requestId:"admin-"+schoolId});
+batch.set(doc(db,"publicSchools",schoolId),{name,region,district});
+await batch.commit();$("adminAddSchoolForm").reset();
+status("adminAddSchoolStatus","Школа добавлена. Теперь директор может выбрать её при регистрации.");await loadAdmin();
+}catch(err){status("adminAddSchoolStatus","Ошибка: "+err.message);}finally{b.disabled=false;}
+});
+
 async function loadAdmin(){if(currentRole!=="platform_admin")return;try{
 const [rq,sc]=await Promise.all([getDocs(collection(db,"schoolRequests")),getDocs(collection(db,"schools"))]);
 let requests=rq.docs.map(x=>({id:x.id,...x.data()})),schools=sc.docs.map(x=>({id:x.id,...x.data()}));
@@ -569,7 +603,40 @@ document.querySelectorAll("[data-approve]").forEach(b=>b.addEventListener("click
 document.querySelectorAll("[data-reject]").forEach(b=>b.addEventListener("click",()=>changeStatus(b.dataset.reject,"rejected")));
 $("adminError").hidden=true;
   await loadDirectors();
+  await loadDirectorApplicationsAdmin();
 }catch(err){status("adminError","Ошибка загрузки заявок: "+err.message);}}
+async function loadDirectorApplicationsAdmin(){
+if(currentRole!=="platform_admin")return;
+const list=$("directorApplicationsAdminList");
+try{
+const snap=await getDocs(query(collection(db,"directorApplications"),where("status","==","pending")));
+if(snap.empty){list.textContent="Новых заявок директоров пока нет.";return;}
+const schools=await getDocs(collection(db,"schools")),names=new Map(schools.docs.map(d=>[d.id,d.data().name||d.id]));
+list.innerHTML=snap.docs.map(d=>{const a=d.data();return '<article class="card"><p><strong>'+esc(a.name)+'</strong></p><p>Почта: '+esc(a.email)+'</p><p>Телефон: '+esc(a.phone||"—")+'</p><p>Школа: '+esc(names.get(a.schoolId)||a.schoolId)+'</p><div class="actions"><button class="primary" data-approve-director="'+esc(d.id)+'">Подтвердить</button><button class="danger" data-reject-director="'+esc(d.id)+'">Отклонить</button></div></article>';}).join("");
+$("directorApplicationsAdminError").hidden=true;
+}catch(err){list.textContent="Не удалось загрузить заявки.";status("directorApplicationsAdminError","Ошибка: "+err.message);}
+}
+$("directorApplicationsAdminList").addEventListener("click",async e=>{
+const yes=e.target.closest("[data-approve-director]"),no=e.target.closest("[data-reject-director]");if(!yes&&!no)return;if(currentRole!=="platform_admin")return;
+const uid=yes?yes.dataset.approveDirector:no.dataset.rejectDirector;
+try{
+const ar=doc(db,"directorApplications",uid),as=await getDoc(ar);if(!as.exists())throw Error("Заявка не найдена.");
+const a=as.data();if(a.status!=="pending")throw Error("Заявка уже обработана.");
+if(no){if(!confirm("Отклонить заявку директора "+a.name+"?"))return;await updateDoc(ar,{status:"rejected"});alert("Заявка отклонена.");}
+else{
+if(!confirm("Назначить "+a.name+" директором выбранной школы?"))return;
+const sr=doc(db,"schools",a.schoolId),ss=await getDoc(sr);if(!ss.exists())throw Error("Школа не найдена.");
+if(ss.data().directorUid)throw Error("У школы уже есть действующий директор.");
+const batch=writeBatch(db);
+batch.update(ar,{status:"approved"});
+batch.update(sr,{directorUid:uid,director:a.name,phone:a.phone||""});
+batch.set(doc(db,"users",uid),{role:"school_director",schoolId:a.schoolId,name:a.name,email:a.email,status:"active"});
+await batch.commit();alert("Директор подтверждён и назначен на школу.");
+}
+await loadAdmin();
+}catch(err){alert("Ошибка обработки заявки: "+err.message);}
+});
+
   async function loadDirectors(){
   if(currentRole!=="platform_admin")return;
 
