@@ -177,8 +177,11 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
     <label>ФИО ученика</label>
     <input id="studentName" type="text" required placeholder="Введите ФИО">
 
-    <label>Класс</label>
-    <input id="studentClass" type="text" required placeholder="Например: 7-А">
+    <label for="studentClass">Класс</label>
+    <select id="studentClass" required>
+      <option value="">Сначала выберите класс</option>
+    </select>
+    <p class="muted">Класс выбирается из списка назначенных классов школы.</p>
 
     <label>Телефон родителя</label>
     <input id="studentParentPhone" type="tel" placeholder="Номер телефона">
@@ -770,24 +773,41 @@ async function loadStudents(){
     }
     const uniqueDocs=[...new Map(studentDocs.map(d=>[d.id,d])).values()];
     const snap={empty:uniqueDocs.length===0,docs:uniqueDocs};
-const filter=$("studentsClassFilter");
-const selectedClass=filter.value;
+    const filter=$("studentsClassFilter");
+    const selectedClass=filter.value;
+    const studentClassSelect=$("studentClass");
+    const selectedFormClass=studentClassSelect.value;
+    const classSet=new Set(
+      snap.docs.map(d=>String(d.data().className||"").trim()).filter(Boolean)
+    );
 
-const classes=[...new Set(
-  snap.docs
-    .map(d=>d.data().className)
-    .filter(Boolean)
-)].sort();
+    if(isDirector){
+      const teachersSnap=await getDocs(collection(db,"schools",schoolId,"teachers"));
+      teachersSnap.forEach(teacherDoc=>{
+        const teacher=teacherDoc.data();
+        for(const field of ["teachingClasses","classTeacherOf"]){
+          if(Array.isArray(teacher[field])){
+            teacher[field].forEach(value=>{
+              const className=String(value||"").trim();
+              if(className)classSet.add(className);
+            });
+          }
+        }
+      });
+    }else{
+      homeroomClasses.forEach(className=>classSet.add(className));
+    }
 
-filter.innerHTML=
-  '<option value="">Все классы</option>'+
-  classes.map(c=>
-    `<option value="${esc(c)}">${esc(c)}</option>`
-  ).join("");
+    const classes=[...classSet].sort((a,b)=>a.localeCompare(b,"ru"));
+    studentClassSelect.innerHTML=
+      '<option value="">Выберите класс</option>'+
+      classes.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    studentClassSelect.value=classes.includes(selectedFormClass)?selectedFormClass:"";
 
-filter.value=classes.includes(selectedClass)
-  ? selectedClass
-  : "";
+    filter.innerHTML=
+      '<option value="">Все классы</option>'+
+      classes.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    filter.value=classes.includes(selectedClass)?selectedClass:"";
     $("studentsList").innerHTML=snap.empty
       ? "<p>Учеников пока нет.</p>"
       : snap.docs
