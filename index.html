@@ -153,6 +153,23 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 
   <hr>
 
+  <h3>Электронный журнал школы</h3>
+  <p class="muted">Просмотр оценок учеников. Директор может просматривать журнал, но не может добавлять, изменять или удалять оценки.</p>
+  <div class="grid">
+    <div>
+      <label for="directorGradeClass">Класс</label>
+      <select id="directorGradeClass"><option value="">Загрузка классов…</option></select>
+    </div>
+    <div>
+      <label for="directorGradeSubject">Предмет</label>
+      <select id="directorGradeSubject"><option value="">Все предметы</option></select>
+    </div>
+  </div>
+  <p id="directorGradebookStatus" class="status" hidden></p>
+  <div id="directorGradebookList" class="muted">Загрузка электронного журнала…</div>
+
+  <hr>
+
   <h3>Заявки учителей</h3>
   <p class="muted">
     Здесь будут отображаться учителя, ожидающие подтверждения.
@@ -732,12 +749,97 @@ async function loadDirector(){
     $("directorSchool").innerHTML=card(id,s.data());
     $("directorError").hidden=true;
     await loadTeacherApplications();
+    await loadDirectorGradebook();
 
   }catch(err){
     status("directorError",t("directorErr")+" "+err.message);
   }
 }
   
+
+let directorGradebookCache={students:[],grades:[],teachers:new Map()};
+
+async function loadDirectorGradebook(){
+  if(currentRole!=="school_director"||!profile?.schoolId)return;
+  const list=$("directorGradebookList");
+  list.textContent="Загружаем оценки школы…";
+  try{
+    const schoolId=profile.schoolId;
+    const [studentsSnap,gradesSnap,teachersSnap]=await Promise.all([
+      getDocs(collection(db,"schools",schoolId,"students")),
+      getDocs(collection(db,"schools",schoolId,"grades")),
+      getDocs(collection(db,"schools",schoolId,"teachers"))
+    ]);
+    const students=studentsSnap.docs.map(d=>({id:d.id,...d.data()}))
+      .sort((a,b)=>(String(a.className||"").localeCompare(String(b.className||""),"ru")||String(a.name||"").localeCompare(String(b.name||""),"ru")));
+    const grades=gradesSnap.docs.map(d=>({id:d.id,...d.data()}));
+    const teachers=new Map(teachersSnap.docs.map(d=>[d.id,d.data().name||"Учитель"]));
+    directorGradebookCache={students,grades,teachers};
+
+    const classes=[...new Set(students.map(s=>String(s.className||"").trim()).filter(Boolean))]
+      .sort((a,b)=>a.localeCompare(b,"ru"));
+    const subjects=[...new Set([
+      ...grades.map(g=>String(g.subject||"").trim()),
+      ...teachersSnap.docs.map(d=>String(d.data().subject||"").trim())
+    ].filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ru"));
+
+    $("directorGradeClass").innerHTML=classes.length
+      ?classes.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join("")
+      :'<option value="">Нет зарегистрированных классов</option>';
+    $("directorGradeSubject").innerHTML='<option value="">Все предметы</option>'+
+      subjects.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join("");
+
+    $("directorGradeClass").onchange=renderDirectorGradebook;
+    $("directorGradeSubject").onchange=renderDirectorGradebook;
+    $("directorGradebookStatus").hidden=true;
+    renderDirectorGradebook();
+  }catch(err){
+    list.textContent="Не удалось загрузить оценки школы.";
+    status("directorGradebookStatus","Ошибка чтения электронного журнала: "+err.message);
+  }
+}
+
+function renderDirectorGradebook(){
+  if(currentRole!=="school_director")return;
+  const className=$("directorGradeClass").value;
+  const subject=$("directorGradeSubject").value;
+  const list=$("directorGradebookList");
+  if(!className){
+    list.textContent="В школе пока нет зарегистрированных классов.";
+    return;
+  }
+  const students=directorGradebookCache.students.filter(s=>s.className===className);
+  if(!students.length){
+    list.textContent="В выбранном классе пока нет учеников.";
+    return;
+  }
+  const grades=directorGradebookCache.grades.filter(g=>
+    g.className===className&&(!subject||g.subject===subject)
+  );
+  const byStudent=new Map();
+  grades.forEach(g=>{
+    const item=byStudent.get(g.studentId)||[];
+    item.push(g);
+    byStudent.set(g.studentId,item);
+  });
+  list.innerHTML=students.map(student=>{
+    const studentGrades=(byStudent.get(student.id)||[]).slice()
+      .sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
+    const valid=studentGrades.map(g=>Number(g.grade)).filter(v=>Number.isInteger(v)&&v>=1&&v<=10);
+    const average=valid.length
+      ?(valid.reduce((sum,v)=>sum+v,0)/valid.length).toLocaleString("ru-RU",{maximumFractionDigits:1})+"/10"
+      :"нет оценок";
+    const gradeRows=studentGrades.length
+      ?studentGrades.map(g=>'<div class="card"><strong>'+esc(g.grade)+'/10</strong> · '+esc(g.subject||"Без предмета")+
+        '<p>Дата: '+esc(g.date||"не указана")+'</p>'+
+        '<p>Учитель: '+esc(directorGradebookCache.teachers.get(g.teacherId)||"Неизвестен")+'</p>'+
+        '<p>Тема: '+esc(g.topic||"—")+'</p></div>').join("")
+      :'<p class="muted">Оценок по выбранному предмету пока нет.</p>';
+    return '<article class="card"><h4>'+esc(student.name||"Без имени")+'</h4>'+
+      '<p>Средний балл: <strong>'+esc(average)+'</strong> · оценок: '+valid.length+'</p>'+
+      gradeRows+'</article>';
+  }).join("");
+}
 
 async function changeStatus(id,newStatus){
   if(currentRole!=="platform_admin"||!currentUser)return;
