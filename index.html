@@ -756,14 +756,14 @@ async function loadStudents(){
   if(!profile||!profile.schoolId)return;
   const schoolId=profile.schoolId;
   const isDirector=currentRole==="school_director";
+  const homeroomClasses=Array.isArray(currentTeacherData?.classTeacherOf)
+    ? [...new Set(currentTeacherData.classTeacherOf.map(x=>String(x).trim()).filter(Boolean))]
+    : [];
   const canManageStudents=currentRole==="teacher"&&homeroomClasses.length>0;
   $("studentForm").hidden=!canManageStudents;
   $("studentsDescription").textContent=isDirector
     ?"Только просмотр: ученики, их классы и классные руководители."
     :"Добавление, редактирование и удаление учеников доступны только в ваших классах классного руководства.";
-  const homeroomClasses=Array.isArray(currentTeacherData?.classTeacherOf)
-    ? [...new Set(currentTeacherData.classTeacherOf.map(x=>String(x).trim()).filter(Boolean))]
-    : [];
   if(!isDirector&&(currentRole!=="teacher"||!homeroomClasses.length))return;
   try{
     let studentDocs=[];
@@ -1069,7 +1069,7 @@ $("studentForm").addEventListener("submit", async e=>{
     alert("Классный руководитель может добавлять учеников только в свой класс.");
     return;
   }
-  if(currentRole!=="school_director"&&currentRole!=="teacher")return;
+  if(currentRole!=="teacher")return;
   if(!name||!className)return;
 
   try{
