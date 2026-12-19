@@ -43,17 +43,28 @@ service cloud.firestore {
     }
     match /users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
-      allow create: if request.auth != null
-        && existsAfter(/databases/$(database)/documents/teacherApplications/$(userId))
-        && getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.status == 'approved'
-        && isSchoolDirector(getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId)
-        && request.resource.data.keys().hasAll(['role','schoolId','name','email','status'])
+      allow create: if request.resource.data.keys().hasAll(['role','schoolId','name','email','status'])
         && request.resource.data.keys().hasOnly(['role','schoolId','name','email','status'])
-        && request.resource.data.role == 'teacher'
-        && request.resource.data.schoolId == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId
-        && request.resource.data.name == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.name
-        && request.resource.data.email == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.email
-        && request.resource.data.status == 'active';
+        && request.resource.data.status == 'active'
+        && (
+          (request.auth != null && request.auth.uid == userId
+            && existsAfter(/databases/$(database)/documents/teacherApplications/$(userId))
+            && getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.status == 'approved'
+            && isSchoolDirector(getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId)
+            && request.resource.data.role == 'teacher'
+            && request.resource.data.schoolId == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.schoolId
+            && request.resource.data.name == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.name
+            && request.resource.data.email == getAfter(/databases/$(database)/documents/teacherApplications/$(userId)).data.email)
+          ||
+          (isPlatformAdmin()
+            && existsAfter(/databases/$(database)/documents/directorApplications/$(userId))
+            && getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.status == 'approved'
+            && request.resource.data.role == 'school_director'
+            && request.resource.data.schoolId == getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.schoolId
+            && request.resource.data.name == getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.name
+            && request.resource.data.email == getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.email
+            && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.directorUid == userId)
+        );
       allow update, delete: if false;
     }
     match /schoolRequests/{requestId} {
@@ -73,6 +84,27 @@ service cloud.firestore {
       allow create, update: if isPlatformAdmin()
         && request.resource.data.keys().hasAll(['name','region','district']) && request.resource.data.keys().hasOnly(['name','region','district'])
         && request.resource.data.name is string && request.resource.data.region is string && request.resource.data.district is string;
+      allow delete: if false;
+    }
+    match /directorApplications/{directorId} {
+      allow create: if request.auth != null && request.auth.uid == directorId
+        && request.resource.data.keys().hasAll(['name','email','phone','schoolId','status','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','email','phone','schoolId','status','createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.phone is string
+        && request.resource.data.schoolId is string
+        && exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId))
+        && get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.status == 'approved'
+        && (!('directorUid' in get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data)
+          || get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.directorUid == null)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is string;
+      allow get: if (request.auth != null && request.auth.uid == directorId) || isPlatformAdmin();
+      allow list: if isPlatformAdmin();
+      allow update: if isPlatformAdmin() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['approved','rejected'];
       allow delete: if false;
     }
     match /teacherApplications/{teacherId} {
@@ -95,8 +127,10 @@ service cloud.firestore {
       allow read: if isPlatformAdmin() || isSchoolDirector(schoolId);
       allow create, update: if isPlatformAdmin()
         && request.resource.data.keys().hasAll(['name','type','region','district','address','director','phone','status','requestId'])
-        && request.resource.data.keys().hasOnly(['name','type','region','district','address','director','phone','status','requestId'])
-        && request.resource.data.name is string && request.resource.data.status == 'approved' && request.resource.data.requestId == schoolId;
+        && request.resource.data.keys().hasOnly(['name','type','region','district','address','director','phone','status','requestId','directorUid'])
+        && request.resource.data.name is string && request.resource.data.status == 'approved'
+        && request.resource.data.requestId is string
+        && (!('directorUid' in request.resource.data) || request.resource.data.directorUid is string);
       allow delete: if false;
       match /students/{studentId} {
         allow read: if isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId)
