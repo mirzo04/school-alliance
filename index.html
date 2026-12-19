@@ -1037,7 +1037,8 @@ async function loadGradebook(){
     ));
     const gradesSnap=await getDocs(query(
       collection(db,"schools",profile.schoolId,"grades"),
-      where("className","==",className)
+      where("className","==",className),
+      where("teacherId","==",currentUser.uid)
     ));
     const dayGrades=gradesSnap.docs.map(d=>({id:d.id,...d.data()})).filter(g=>g.date===date&&g.subject===(currentTeacherData.subject||""));
     const byStudent=new Map(dayGrades.map(g=>[g.studentId,g]));
@@ -1103,7 +1104,7 @@ $("saveGradesButton").addEventListener("click",async()=>{
     const batch=writeBatch(db);
     const gradesRef=collection(db,"schools",profile.schoolId,"grades");
     entries.forEach(entry=>{
-      const ref=doc(gradesRef);
+      const ref=doc(gradesRef,date+"_"+currentUser.uid+"_"+entry.studentId);
       batch.set(ref,{
         schoolId:profile.schoolId,
         teacherId:currentUser.uid,
