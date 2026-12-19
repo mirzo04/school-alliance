@@ -167,7 +167,7 @@ service cloud.firestore {
           && request.resource.data.teachingClasses is list && request.resource.data.teachingClasses.size() <= 20
           && request.resource.data.teachingClasses.toSet().size() == request.resource.data.teachingClasses.size()
           && request.resource.data.createdAt is string && request.resource.data.classTeacherOf is list && request.resource.data.classTeacherOf.size() <= 20;
-        allow delete: if false;
+        allow delete: if isSchoolDirector(schoolId);
       }
       match /grades/{gradeId} {
         allow read: if isPlatformAdmin() || isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId) && resource.data.teacherId == request.auth.uid);
