@@ -243,9 +243,10 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,doc,getDoc,collection,getDocs,addDoc,setDoc,updateDoc,writeBatch,query,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,doc,getDoc,collection,getDocs,addDoc,setDoc,updateDoc,deleteDoc,writeBatch,query,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js";
 const firebaseConfig={ apiKey : "AIzaSyAdeyckAslRrHKhTUxLWc5JfcmBB20TIhA" ,authDomain:"school-alliance.firebaseapp.com",projectId:"school-alliance",storageBucket:"school-alliance.firebasestorage.app",messagingSenderId:"30999952290",appId:"1:30999952290:web:d5280c5684a43ee4c4d0fb",measurementId:"G-V58LWRHG7G"};
-const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app),functions=getFunctions(app,"us-central1"),deleteTeacherAccount=httpsCallable(functions,"deleteTeacherAccount");
 const $=id=>document.getElementById(id);let currentUser=null,currentRole=null,profile=null,lang="ru",currentTeacherData=null;
 
 const dict={
@@ -531,7 +532,8 @@ document.querySelector('[data-page="teacher-register"]')
 document.querySelectorAll(".tab[data-page]").forEach(b=>b.addEventListener("click",()=>{
   let p=b.dataset.page;
   if(p==="admin"&&currentRole!=="platform_admin")return;
-  if((p==="director"||p==="teachers"||p==="students")&&currentRole!=="school_director")return;
+  if((p==="director"||p==="teachers")&&currentRole!=="school_director")return;
+  if(p==="students"&&currentRole!=="school_director"&&!(currentRole==="teacher"&&currentTeacherData?.classTeacherOf?.length))return;
 
   showPage(p);
 
@@ -734,10 +736,10 @@ async function loadTeachers(){
             <p>Классный руководитель: ${classes.length
               ? classes.map(c=>esc(c)).join(", ")
               : "Не назначен"}</p>
-            <button type="button" class="primary"
-              data-edit-teacher="${esc(d.id)}">
-              Редактировать
-            </button>
+            <div class="actions">
+              <button type="button" class="primary" data-edit-teacher="${esc(d.id)}">Редактировать</button>
+              <button type="button" class="danger" data-delete-teacher="${esc(d.id)}">Удалить учителя</button>
+            </div>
           </article>`;
         }).join("");
 
@@ -748,15 +750,26 @@ async function loadTeachers(){
   }
 }
 async function loadStudents(){
-  if(currentRole!=="school_director"||!profile)return;
-
+  if(!profile||!profile.schoolId)return;
   const schoolId=profile.schoolId;
-  if(!schoolId)return;
-
+  const isDirector=currentRole==="school_director";
+  const homeroomClasses=Array.isArray(currentTeacherData?.classTeacherOf)
+    ? [...new Set(currentTeacherData.classTeacherOf.map(x=>String(x).trim()).filter(Boolean))]
+    : [];
+  if(!isDirector&&(currentRole!=="teacher"||!homeroomClasses.length))return;
   try{
-    const snap=await getDocs(
-      collection(db,"schools",schoolId,"students")
-    );
+    let studentDocs=[];
+    if(isDirector){
+      const snap=await getDocs(collection(db,"schools",schoolId,"students"));
+      studentDocs=snap.docs;
+    }else{
+      const results=await Promise.all(homeroomClasses.map(className=>
+        getDocs(query(collection(db,"schools",schoolId,"students"),where("className","==",className)))
+      ));
+      studentDocs=results.flatMap(snap=>snap.docs);
+    }
+    const uniqueDocs=[...new Map(studentDocs.map(d=>[d.id,d])).values()];
+    const snap={empty:uniqueDocs.length===0,docs:uniqueDocs};
 const filter=$("studentsClassFilter");
 const selectedClass=filter.value;
 
@@ -789,10 +802,10 @@ filter.value=classes.includes(selectedClass)
             <p><strong>${esc(s.name)}</strong></p>
             <p>Класс: ${esc(s.className)}</p>
             <p>Телефон родителя: ${esc(s.parentPhone||"Не указан")}</p>
-            <button type="button" class="primary"
-              data-edit-student="${esc(d.id)}">
-              Редактировать
-            </button>
+            <div class="actions">
+              <button type="button" class="primary" data-edit-student="${esc(d.id)}">Редактировать</button>
+              <button type="button" class="danger" data-delete-student="${esc(d.id)}">Удалить</button>
+            </div>
           </article>`;
         }).join("");
 
@@ -804,11 +817,20 @@ filter.value=classes.includes(selectedClass)
 }
 
 $("studentsList").onclick=async e=>{
-  const b=e.target.closest("[data-edit-student]");
-  if(!b)return;
-
+  const deleteButton=e.target.closest("[data-delete-student]");
+  const editButton=e.target.closest("[data-edit-student]");
+  if(!deleteButton&&!editButton)return;
   const schoolId=profile.schoolId;
-  const studentId=b.dataset.editStudent;
+  const studentId=deleteButton?deleteButton.dataset.deleteStudent:editButton.dataset.editStudent;
+  if(deleteButton){
+    if(!confirm("Удалить этого ученика? Его прежние оценки в электронном журнале сохранятся."))return;
+    try{
+      await deleteDoc(doc(db,"schools",schoolId,"students",studentId));
+      alert("Ученик удалён.");
+      await loadStudents();
+    }catch(err){alert("Не удалось удалить ученика: "+err.message);}
+    return;
+  }
 
   try{
     const ref=doc(db,"schools",schoolId,"students",studentId);
@@ -826,6 +848,10 @@ $("studentsList").onclick=async e=>{
 
     const className=prompt("Класс:",old.className);
     if(className===null)return;
+    if(currentRole==="teacher"&&!currentTeacherData?.classTeacherOf?.includes(className.trim())){
+      alert("Можно редактировать ученика только в своём классе классного руководства.");
+      return;
+    }
 
     const parentPhone=prompt(
       "Телефон родителя:",
@@ -853,11 +879,22 @@ $("studentsList").onclick=async e=>{
   }
 };
 $("teachersList").onclick=async e=>{
-  const b=e.target.closest("[data-edit-teacher]");
-  if(!b)return;
-
+  const deleteButton=e.target.closest("[data-delete-teacher]");
+  const editButton=e.target.closest("[data-edit-teacher]");
+  if(!deleteButton&&!editButton)return;
   const id=profile.schoolId;
-  const teacherId=b.dataset.editTeacher;
+  const teacherId=deleteButton?deleteButton.dataset.deleteTeacher:editButton.dataset.editTeacher;
+  if(deleteButton){
+    if(!confirm("Полностью удалить учителя? Его вход в аккаунт будет отключён, профиль и запись в списке учителей будут удалены. Ранее выставленные оценки останутся в журнале."))return;
+    deleteButton.disabled=true;
+    try{
+      await deleteTeacherAccount({teacherId});
+      alert("Учитель и его учётная запись полностью удалены.");
+      await loadTeachers();
+    }catch(err){alert("Не удалось удалить учителя: "+(err.message||err));}
+    finally{deleteButton.disabled=false;}
+    return;
+  }
 
   try{
     const ref=doc(db,"schools",id,"teachers",teacherId);
@@ -982,14 +1019,17 @@ await addDoc(collection(db,"schools",id,"teachers"),{
 });
 $("studentForm").addEventListener("submit", async e=>{
   e.preventDefault();
-
-  if(currentRole!=="school_director"||!profile||!profile.schoolId)return;
-
+  if(!profile||!profile.schoolId)return;
   const schoolId=profile.schoolId;
   const name=$("studentName").value.trim();
   const className=$("studentClass").value.trim();
   const parentPhone=$("studentParentPhone").value.trim();
-
+  const homeroomClasses=Array.isArray(currentTeacherData?.classTeacherOf)?currentTeacherData.classTeacherOf:[];
+  if(currentRole==="teacher"&&!homeroomClasses.includes(className)){
+    alert("Классный руководитель может добавлять учеников только в свой класс.");
+    return;
+  }
+  if(currentRole!=="school_director"&&currentRole!=="teacher")return;
   if(!name||!className)return;
 
   try{
@@ -1136,6 +1176,9 @@ onAuthStateChanged(auth,async user=>{
 
   $("tabAdmin").hidden=true;
   $("tabDirector").hidden=true;
+  $("tabTeachers").hidden=true;
+  $("tabStudents").hidden=true;
+  currentTeacherData=null;
   $("logoutButton").hidden=!user;
 
   if(!user){
@@ -1205,6 +1248,8 @@ onAuthStateChanged(auth,async user=>{
         "Данные учителя не найдены.";
     }else{
       const teacherData = teacherSnap.data();
+      currentTeacherData=teacherData;
+      $("tabStudents").hidden=!(Array.isArray(teacherData.classTeacherOf)&&teacherData.classTeacherOf.length);
       setupGradebook(teacherData);
 
       $("teacherClasses").style.whiteSpace="pre-line";
