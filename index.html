@@ -1300,6 +1300,19 @@ onAuthStateChanged(auth,async user=>{
     let p=await getDoc(doc(db,"users",user.uid));
 
     if(!p.exists()){
+      let directorApplication=await getDoc(doc(db,"directorApplications",user.uid));
+      if(directorApplication.exists()){
+        let da=directorApplication.data();
+        if(da.status==="pending"){
+          status("authStatus","Заявка директора отправлена. Ожидайте подтверждения главного администратора.");
+        }else if(da.status==="rejected"){
+          status("authStatus","Заявка директора отклонена. Обратитесь к главному администратору.");
+        }else{
+          status("authStatus","Заявка обработана. Если доступ не появился, обратитесь к администратору.");
+        }
+        showPage("login");
+        return;
+      }
       let application=await getDoc(
         doc(db,"teacherApplications",user.uid)
       );
