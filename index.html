@@ -1196,16 +1196,32 @@ async function loadGradebook(){
       where("className","==",className),
       where("teacherId","==",currentUser.uid)
     ));
-    const dayGrades=gradesSnap.docs.map(d=>({id:d.id,...d.data()})).filter(g=>g.date===date&&g.subject===(currentTeacherData.subject||""));
+    const subjectGrades=gradesSnap.docs.map(d=>({id:d.id,...d.data()})).filter(g=>g.subject===(currentTeacherData.subject||""));
+    const dayGrades=subjectGrades.filter(g=>g.date===date);
     const byStudent=new Map(dayGrades.map(g=>[g.studentId,g]));
+    const averages=new Map();
+    subjectGrades.forEach(g=>{
+      const item=averages.get(g.studentId)||{sum:0,count:0};
+      const value=Number(g.grade);
+      if(Number.isFinite(value)&&value>=1&&value<=10){
+        item.sum+=value;
+        item.count++;
+      }
+      averages.set(g.studentId,item);
+    });
     const students=studentsSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ru"));
     if(!students.length){
       $("gradebookStudents").textContent="В этом классе пока нет учеников.";
     }else{
       $("gradebookStudents").innerHTML=students.map(st=>{
         const old=byStudent.get(st.id);
+        const average=averages.get(st.id);
+        const averageText=average&&average.count
+          ?(average.sum/average.count).toLocaleString("ru-RU",{maximumFractionDigits:1})+"/10 · оценок: "+average.count
+          :"пока нет оценок";
         return '<div class="card grade-row" data-student-id="'+esc(st.id)+'">'+
           '<p><strong>'+esc(st.name||"Без имени")+'</strong></p>'+
+          '<p class="muted">Средний балл по предмету: <strong>'+esc(averageText)+'</strong></p>'+
           '<label>Оценка (1–10)</label>'+
           '<input class="grade-value" type="number" min="1" max="10" step="1" inputmode="numeric" value="'+(old?esc(old.grade):"")+'" placeholder="От 1 до 10">'+
           '</div>';
