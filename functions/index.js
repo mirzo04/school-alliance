@@ -49,25 +49,24 @@ exports.deleteTeacherAccount = onCall({region: "us-central1"}, async (request) =
     }
   }
 
+  // Удаляем Auth-пользователя до документов. Если пакет Firestore
+  // завершится ошибкой, повторный вызов увидит auth/user-not-found
+  // и сможет завершить очистку оставшихся документов.
+  try {
+    await auth.deleteUser(teacherId);
+  } catch (error) {
+    if (error.code !== "auth/user-not-found") {
+      throw new HttpsError("internal", "Не удалось удалить учётную запись Firebase Authentication: " + error.message);
+    }
+  }
+
   // Удаляем связанные документы одной атомарной операцией Firestore.
+  // При ошибке этот шаг можно повторить: удаление Auth выше идемпотентно.
   const batch = db.batch();
   batch.delete(teacherRef);
   batch.delete(userRef);
   batch.delete(db.doc("teacherApplications/" + teacherId));
   await batch.commit();
-
-  // Удаляем Auth-пользователя после успешного удаления документов.
-  // Если он уже отсутствует, цель операции всё равно достигнута.
-  try {
-    await auth.deleteUser(teacherId);
-  } catch (error) {
-    if (error.code !== "auth/user-not-found") {
-      throw new HttpsError(
-        "internal",
-        "Данные учителя удалены, но заблокированная учётная запись Firebase Authentication не удалена. Повторите удаление или обратитесь к администратору."
-      );
-    }
-  }
 
   return {success: true, teacherId};
 });
