@@ -126,14 +126,21 @@ service cloud.firestore {
     }
     match /schools/{schoolId} {
       allow read: if isPlatformAdmin() || isSchoolDirector(schoolId);
-      allow create, update: if isPlatformAdmin()
+      allow create: if isPlatformAdmin()
         && request.resource.data.keys().hasAll(['name','type','region','district','address','director','phone','status','requestId'])
         && request.resource.data.keys().hasOnly(['name','type','region','district','address','director','phone','status','requestId','directorUid'])
-        && request.resource.data.name is string && request.resource.data.status == 'approved'
+        && request.resource.data.name is string
+        && request.resource.data.status == 'approved'
+        && request.resource.data.requestId is string
+        && (!('directorUid' in request.resource.data) || request.resource.data.directorUid is string);
+      allow update: if isPlatformAdmin()
+        && request.resource.data.keys().hasAll(['name','type','region','district','address','director','phone','status','requestId'])
+        && request.resource.data.keys().hasOnly(['name','type','region','district','address','director','phone','status','requestId','directorUid'])
+        && request.resource.data.name is string
+        && request.resource.data.status == 'approved'
         && request.resource.data.requestId is string
         && (!('directorUid' in request.resource.data) || request.resource.data.directorUid is string)
-        && (!('directorUid' in request.resource.data)
-          || !('directorUid' in resource.data)
+        && (!('directorUid' in resource.data)
           || resource.data.directorUid == null
           || request.resource.data.directorUid == resource.data.directorUid);
       allow delete: if false;
