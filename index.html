@@ -1658,8 +1658,8 @@ $("saveGradesButton").addEventListener("click",async()=>{
 
 onAuthStateChanged(auth,async user=>{
   currentUser=user;
-  // Формы самостоятельной регистрации доступны только до входа в систему.
-  $("tabDirectorRegister").hidden=!!user;
+  // Учитель и другие авторизованные кандидаты могут подать заявку на должность директора.
+  $("tabDirectorRegister").hidden=!user;
   $("tabTeacherRegister").hidden=!!user;
   currentRole=null;
   profile=null;
@@ -1720,6 +1720,7 @@ onAuthStateChanged(auth,async user=>{
 
     profile=p.data();
     currentRole=profile.role;
+    $("tabDirectorRegister").hidden=!user || currentRole==="school_director" || currentRole==="platform_admin";
     if($("directorRegisterForm")){
       const signedIn=!!user;
       $("directorPasswordGroup").hidden=signedIn;
