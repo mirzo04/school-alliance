@@ -987,28 +987,32 @@ $("saveAttendanceButton").addEventListener("click",async()=>{
   const className=$("attendanceClass").value,date=$("attendanceDate").value;
   const rows=[...document.querySelectorAll("#attendanceStudents .attendance-row")];
   if(!className||!date||!rows.length){status("attendanceStatus","Выберите класс и дату, затем загрузите учеников.");return;}
-  const batch=writeBatch(db);
   const attendanceRef=collection(db,"schools",profile.schoolId,"attendance");
-  rows.forEach(row=>{
-    const studentId=row.dataset.studentId;
-    const ref=doc(attendanceRef,date+"_"+currentUser.uid+"_"+studentId);
-    batch.set(ref,{
-      schoolId:profile.schoolId,
-      teacherId:currentUser.uid,
-      studentId,
-      studentName:row.dataset.studentName,
-      className,
-      subject:currentTeacherData.subject||"",
-      date,
-      status:row.querySelector(".attendance-value").value,
-      updatedAt:new Date().toISOString()
-    });
-  });
   const button=$("saveAttendanceButton");
   button.disabled=true;
   status("attendanceStatus","Сохраняем посещаемость…");
   try{
-    await batch.commit();
+    // Ограничиваем пакет 10 учениками: правила Firestore проверяют доступ
+    // к документу каждого ученика при создании записи посещаемости.
+    for(let i=0;i<rows.length;i+=10){
+      const batch=writeBatch(db);
+      rows.slice(i,i+10).forEach(row=>{
+        const studentId=row.dataset.studentId;
+        const ref=doc(attendanceRef,date+"_"+currentUser.uid+"_"+studentId);
+        batch.set(ref,{
+          schoolId:profile.schoolId,
+          teacherId:currentUser.uid,
+          studentId,
+          studentName:row.dataset.studentName,
+          className,
+          subject:currentTeacherData.subject||"",
+          date,
+          status:row.querySelector(".attendance-value").value,
+          updatedAt:new Date().toISOString()
+        });
+      });
+      await batch.commit();
+    }
     status("attendanceStatus","Посещаемость сохранена.");
     await loadAttendanceStudents();
   }catch(err){
