@@ -314,6 +314,9 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
   <div id="attendanceStudents" class="muted">Выберите класс и дату.</div>
   <div class="actions"><button type="button" class="primary" id="saveAttendanceButton">Сохранить посещаемость</button></div>
   <p id="attendanceStatus" class="status" hidden></p>
+  <h4>Сохранённая посещаемость</h4>
+  <p class="muted">Здесь отображаются уже сохранённые отметки выбранного класса и даты.</p>
+  <div id="attendanceSavedList" class="muted">Выберите класс и дату.</div>
 
   <h3>Оценки за выбранную дату</h3>
   <div id="gradebookSavedList" class="muted">Выберите класс и дату.</div>
@@ -960,6 +963,7 @@ async function loadAttendanceStudents(){
       .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ru"));
     if(!students.length){
       $("attendanceStudents").textContent="В этом классе пока нет учеников.";
+      $("attendanceSavedList").textContent="Нет учеников для отображения посещаемости.";
       return;
     }
     $("attendanceStudents").innerHTML=students.map(st=>{
@@ -974,9 +978,16 @@ async function loadAttendanceStudents(){
           '<option value="late" '+(value==="late"?"selected":"")+'>Опоздал</option>'+
         '</select></article>';
     }).join("");
+    const attendanceLabels={present:"Присутствует",absent:"Отсутствует",late:"Опоздал"};
+    $("attendanceSavedList").innerHTML=students.map(st=>{
+      const saved=existing.get(st.id);
+      const label=saved?attendanceLabels[saved.status]||"Неизвестный статус":"Не отмечено";
+      return '<article class="card attendance-row"><strong>'+esc(st.name||"Без имени")+'</strong><p>Статус: <strong>'+esc(label)+'</strong></p></article>';
+    }).join("");
     $("attendanceStatus").hidden=true;
   }catch(err){
     $("attendanceStudents").textContent="Не удалось загрузить учеников: "+err.message;
+    $("attendanceSavedList").textContent="Не удалось загрузить сохранённые отметки: "+err.message;
     status("attendanceStatus","Проверьте правила Firestore для раздела attendance: "+err.message);
   }
 }
