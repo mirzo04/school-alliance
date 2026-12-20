@@ -182,6 +182,19 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 
   <hr>
 
+
+  <hr>
+  <h3>Посещаемость школы</h3>
+  <p class="muted">Общая статистика отметок посещаемости. Директор видит только сводные данные.</p>
+  <div id="directorAttendanceSummary" class="stats">
+    <div class="stat"><strong>—</strong>Присутствовали</div>
+    <div class="stat"><strong>—</strong>Отсутствовали</div>
+    <div class="stat"><strong>—</strong>Опоздали</div>
+    <div class="stat"><strong>—</strong>Всего отметок</div>
+  </div>
+  <h4>Посещаемость по классам</h4>
+  <div id="directorAttendanceClasses" class="muted">Загрузка статистики…</div>
+
   <h3>Заявки учителей</h3>
   <p class="muted">
     Здесь будут отображаться учителя, ожидающие подтверждения.
@@ -290,6 +303,18 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
     <button type="button" class="primary" id="saveGradesButton">Сохранить оценки</button>
   </div>
   <p id="gradebookStatus" class="status" hidden></p>
+  <hr>
+  <h3>Посещаемость учеников</h3>
+  <p class="muted">Отметьте присутствие учеников на уроке: присутствует, отсутствует или опоздал.</p>
+  <div class="grid">
+    <div><label for="attendanceClass">Класс</label><select id="attendanceClass"><option value="">Выберите класс</option></select></div>
+    <div><label for="attendanceDate">Дата</label><input id="attendanceDate" type="date"></div>
+  </div>
+  <p class="muted" id="attendanceSubject"></p>
+  <div id="attendanceStudents" class="muted">Выберите класс и дату.</div>
+  <div class="actions"><button type="button" class="primary" id="saveAttendanceButton">Сохранить посещаемость</button></div>
+  <p id="attendanceStatus" class="status" hidden></p>
+
   <h3>Оценки за выбранную дату</h3>
   <div id="gradebookSavedList" class="muted">Выберите класс и дату.</div>
 </section>
@@ -762,6 +787,7 @@ async function loadDirector(){
     $("directorError").hidden=true;
     await loadTeacherApplications();
     await loadDirectorGradebook();
+    await loadDirectorAttendance();
 
   }catch(err){
     status("directorError",t("directorErr")+" "+err.message);
@@ -894,6 +920,134 @@ function renderDirectorAnalytics(){
     '<p>Ученики: '+row.studentCount+' · Оценки: '+row.count+'</p></article>'
   ).join("");
 }
+
+
+// =========================
+// УЧЁТ ПОСЕЩАЕМОСТИ
+// =========================
+function attendanceDateString(){
+  return localDateString();
+}
+function setupAttendance(teacherData){
+  const classes=gradebookClasses();
+  const select=$("attendanceClass");
+  select.innerHTML=classes.length
+    ?classes.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join("")
+    :'<option value="">Нет назначенных классов</option>';
+  $("attendanceDate").value=attendanceDateString();
+  $("attendanceSubject").textContent="Предмет: "+(teacherData.subject||"не указан");
+  $("saveAttendanceButton").disabled=!classes.length;
+  if(classes.length)loadAttendanceStudents();
+  else $("attendanceStudents").textContent="Директору нужно назначить вам классы.";
+}
+async function loadAttendanceStudents(){
+  if(currentRole!=="teacher"||!profile?.schoolId||!currentTeacherData)return;
+  const className=$("attendanceClass").value;
+  const date=$("attendanceDate").value;
+  if(!className||!date){$("attendanceStudents").textContent="Выберите класс и дату.";return;}
+  $("attendanceStudents").textContent="Загружаем список учеников…";
+  try{
+    const [studentsSnap,attendanceSnap]=await Promise.all([
+      getDocs(query(collection(db,"schools",profile.schoolId,"students"),where("className","==",className))),
+      getDocs(query(collection(db,"schools",profile.schoolId,"attendance"),
+        where("className","==",className)))
+    ]);
+    const existing=new Map(attendanceSnap.docs
+      .map(d=>d.data())
+      .filter(a=>a.date===date&&a.className===className&&a.teacherId===currentUser.uid)
+      .map(a=>[a.studentId,a]));
+    const students=studentsSnap.docs.map(d=>({id:d.id,...d.data()}))
+      .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ru"));
+    if(!students.length){
+      $("attendanceStudents").textContent="В этом классе пока нет учеников.";
+      return;
+    }
+    $("attendanceStudents").innerHTML=students.map(st=>{
+      const saved=existing.get(st.id);
+      const value=saved?.status||"present";
+      return '<article class="card attendance-row" data-student-id="'+esc(st.id)+'" data-student-name="'+esc(st.name||"Без имени")+'">'+
+        '<strong>'+esc(st.name||"Без имени")+'</strong>'+
+        '<label>Статус посещаемости</label>'+
+        '<select class="attendance-value">'+
+          '<option value="present" '+(value==="present"?"selected":"")+'>Присутствует</option>'+
+          '<option value="absent" '+(value==="absent"?"selected":"")+'>Отсутствует</option>'+
+          '<option value="late" '+(value==="late"?"selected":"")+'>Опоздал</option>'+
+        '</select></article>';
+    }).join("");
+    $("attendanceStatus").hidden=true;
+  }catch(err){
+    $("attendanceStudents").textContent="Не удалось загрузить учеников: "+err.message;
+    status("attendanceStatus","Проверьте правила Firestore для раздела attendance: "+err.message);
+  }
+}
+$("attendanceClass").addEventListener("change",loadAttendanceStudents);
+$("attendanceDate").addEventListener("change",loadAttendanceStudents);
+$("saveAttendanceButton").addEventListener("click",async()=>{
+  if(currentRole!=="teacher"||!profile?.schoolId||!currentTeacherData)return;
+  const className=$("attendanceClass").value,date=$("attendanceDate").value;
+  const rows=[...document.querySelectorAll("#attendanceStudents .attendance-row")];
+  if(!className||!date||!rows.length){status("attendanceStatus","Выберите класс и дату, затем загрузите учеников.");return;}
+  const attendanceRef=collection(db,"schools",profile.schoolId,"attendance");
+  const button=$("saveAttendanceButton");
+  button.disabled=true;
+  status("attendanceStatus","Сохраняем посещаемость…");
+  try{
+    // Ограничиваем пакет 10 учениками: правила Firestore проверяют доступ
+    // к документу каждого ученика при создании записи посещаемости.
+    for(let i=0;i<rows.length;i+=10){
+      const batch=writeBatch(db);
+      rows.slice(i,i+10).forEach(row=>{
+        const studentId=row.dataset.studentId;
+        const ref=doc(attendanceRef,date+"_"+currentUser.uid+"_"+studentId);
+        batch.set(ref,{
+          schoolId:profile.schoolId,
+          teacherId:currentUser.uid,
+          studentId,
+          studentName:row.dataset.studentName,
+          className,
+          subject:currentTeacherData.subject||"",
+          date,
+          status:row.querySelector(".attendance-value").value,
+          updatedAt:new Date().toISOString()
+        });
+      });
+      await batch.commit();
+    }
+    status("attendanceStatus","Посещаемость сохранена.");
+    await loadAttendanceStudents();
+  }catch(err){
+    status("attendanceStatus","Не удалось сохранить посещаемость. Проверьте правила Firestore: "+err.message);
+  }finally{button.disabled=false;}
+});
+
+async function loadDirectorAttendance(){
+  if(currentRole!=="school_director"||!profile?.schoolId)return;
+  try{
+    const attendanceSnap=await getDocs(collection(db,"schools",profile.schoolId,"attendance"));
+    const records=attendanceSnap.docs.map(d=>d.data());
+    const counts={present:0,absent:0,late:0};
+    records.forEach(a=>{if(Object.prototype.hasOwnProperty.call(counts,a.status))counts[a.status]++;});
+    $("directorAttendanceSummary").innerHTML=
+      '<div class="stat"><strong>'+counts.present+'</strong>Присутствовали</div>'+
+      '<div class="stat"><strong>'+counts.absent+'</strong>Отсутствовали</div>'+
+      '<div class="stat"><strong>'+counts.late+'</strong>Опоздали</div>'+
+      '<div class="stat"><strong>'+records.length+'</strong>Всего отметок</div>';
+    const classes=[...new Set(records.map(a=>String(a.className||"").trim()).filter(Boolean))]
+      .sort((a,b)=>a.localeCompare(b,"ru"));
+    $("directorAttendanceClasses").innerHTML=classes.length?classes.map(className=>{
+      const items=records.filter(a=>a.className===className);
+      const p=items.filter(a=>a.status==="present").length;
+      const ab=items.filter(a=>a.status==="absent").length;
+      const l=items.filter(a=>a.status==="late").length;
+      return '<article class="card"><strong>'+esc(className)+'</strong>'+
+        '<p>Присутствовали: '+p+' · Отсутствовали: '+ab+' · Опоздали: '+l+'</p>'+
+        '<p>Отметок: '+items.length+'</p></article>';
+    }).join(""):"Пока нет записей о посещаемости.";
+  }catch(err){
+    $("directorAttendanceClasses").textContent="Не удалось загрузить статистику: "+err.message;
+  }
+}
+
 
 async function changeStatus(id,newStatus){
   if(currentRole!=="platform_admin"||!currentUser)return;
@@ -1557,6 +1711,7 @@ onAuthStateChanged(auth,async user=>{
       currentTeacherData=teacherData;
       $("tabStudents").hidden=!(Array.isArray(teacherData.classTeacherOf)&&teacherData.classTeacherOf.length);
       setupGradebook(teacherData);
+      setupAttendance(teacherData);
 
       $("teacherClasses").style.whiteSpace="pre-line";
 
