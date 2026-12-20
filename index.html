@@ -47,7 +47,7 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 <form id="directorRegisterForm">
 <label for="newDirectorName">ФИО директора *</label><input id="newDirectorName" required maxlength="160">
 <label for="newDirectorEmail">Электронная почта *</label><input id="newDirectorEmail" type="email" required autocomplete="email">
-<label for="newDirectorPassword">Пароль *</label><input id="newDirectorPassword" type="password" required minlength="6" autocomplete="new-password">
+<div id="directorPasswordGroup"><label for="newDirectorPassword">Пароль *</label><input id="newDirectorPassword" type="password" required minlength="6" autocomplete="new-password"></div>
 <label for="newDirectorPhone">Телефон *</label><input id="newDirectorPhone" type="tel" required maxlength="40">
 <label for="newDirectorSchool">Ваша школа *</label><select id="newDirectorSchool" required><option value="">Загрузка списка школ…</option></select>
 <div class="actions"><button class="primary" type="submit">Отправить заявку</button></div>
@@ -326,7 +326,7 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,doc,getDoc,collection,getDocs,addDoc,setDoc,updateDoc,deleteDoc,writeBatch,query,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,doc,getDoc,collection,getDocs,addDoc,setDoc,updateDoc,deleteDoc,deleteField,writeBatch,query,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 const firebaseConfig={ apiKey : "AIzaSyAdeyckAslRrHKhTUxLWc5JfcmBB20TIhA" ,authDomain:"school-alliance.firebaseapp.com",projectId:"school-alliance",storageBucket:"school-alliance.firebasestorage.app",messagingSenderId:"30999952290",appId:"1:30999952290:web:d5280c5684a43ee4c4d0fb",measurementId:"G-V58LWRHG7G"};
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 const $=id=>document.getElementById(id);let currentUser=null,currentRole=null,profile=null,lang="ru",currentTeacherData=null;
@@ -391,10 +391,15 @@ if(!schoolId){status("directorRegistrationStatus","Выберите школу."
 const b=$("directorRegisterForm").querySelector('[type="submit"]');b.disabled=true;
 try{
 status("directorRegistrationStatus","Создаём аккаунт и отправляем заявку…");
-const credential=await createUserWithEmailAndPassword(auth,email,password);
-await setDoc(doc(db,"directorApplications",credential.user.uid),{name,email:credential.user.email,phone,schoolId,status:"pending",createdAt:new Date().toISOString()});
-await signOut(auth);$("directorRegisterForm").reset();
-status("authStatus","Заявка директора отправлена. Ожидайте подтверждения главного администратора.");showPage("login");
+const signedInUser=auth.currentUser;
+const applicant=signedInUser|| (await createUserWithEmailAndPassword(auth,email,password)).user;
+if(signedInUser && signedInUser.email!==email)throw Error("Укажите почту текущей учётной записи.");
+const existingProfile=await getDoc(doc(db,"users",applicant.uid));
+if(existingProfile.exists() && existingProfile.data().role==="school_director")throw Error("Вы уже являетесь директором школы.");
+await setDoc(doc(db,"directorApplications",applicant.uid),{name,email:applicant.email,phone,schoolId,status:"pending",createdAt:new Date().toISOString()});
+$("directorRegisterForm").reset();
+if(!signedInUser){await signOut(auth);status("authStatus","Заявка директора отправлена. Ожидайте подтверждения главного администратора.");showPage("login");}
+else{status("directorRegistrationStatus","Заявка отправлена с вашей текущей учётной записи. Вы можете продолжать пользоваться кабинетом учителя до решения администратора.");}
 }catch(err){status("directorRegistrationStatus","Ошибка: "+err.message);}finally{b.disabled=false;}
 });
 
@@ -691,10 +696,14 @@ else{
 if(!confirm("Назначить "+a.name+" директором выбранной школы?"))return;
 const sr=doc(db,"schools",a.schoolId),ss=await getDoc(sr);if(!ss.exists())throw Error("Школа не найдена.");
 if(ss.data().directorUid)throw Error("У школы уже есть действующий директор.");
+const ur=doc(db,"users",uid),us=await getDoc(ur);
 const batch=writeBatch(db);
 batch.update(ar,{status:"approved"});
 batch.update(sr,{directorUid:uid,director:a.name,phone:a.phone||""});
-batch.set(doc(db,"users",uid),{role:"school_director",schoolId:a.schoolId,name:a.name,email:a.email,status:"active"});
+const newProfile={role:"school_director",schoolId:a.schoolId,name:a.name,email:a.email,status:"active"};
+if(us.exists())batch.update(ur,newProfile);else batch.set(ur,newProfile);
+const historyRef=doc(collection(db,"schools",a.schoolId,"directorHistory"));
+batch.set(historyRef,{action:"appointed",directorUid:uid,directorName:a.name,email:a.email,phone:a.phone||"",applicationId:uid,timestamp:new Date().toISOString()});
 await batch.commit();alert("Директор подтверждён и назначен на школу.");
 }
 await loadAdmin();
@@ -720,17 +729,44 @@ await loadAdmin();
             data-edit-director="${esc(s.id)}">
             Изменить данные директора
           </button>
+          ${s.directorUid?`<button type="button" class="danger" data-release-director="${esc(s.id)}">Освободить должность директора</button>`:
+          (s.director&&s.director!=="Вакансия"?`<p class="muted">Указан прежний директор без привязки к учётной записи. Перед назначением нового директора требуется сверка профиля.</p>`:
+          `<p class="muted">Должность директора свободна.</p>`)}
+          <div class="muted" data-director-history="${esc(s.id)}">История назначений загружается…</div>
         </article>
       `).join("")
       :"Подтверждённых школ пока нет.";
 
     $("directorsError").hidden=true;
 
+    for(const school of schools){
+      const history=await getDocs(collection(db,"schools",school.id,"directorHistory"));
+      const target=document.querySelector(`[data-director-history="${CSS.escape(school.id)}"]`);
+      if(target){const events=history.docs.map(x=>x.data()).sort((a,b)=>(b.timestamp||"").localeCompare(a.timestamp||""));
+        target.innerHTML=events.length?"<strong>История:</strong><br>"+events.map(x=>`${esc(x.action==="appointed"?"Назначен":"Освобождён")}: ${esc(x.directorName||"—")} · ${esc(x.timestamp||"")}`).join("<br>"):"История пока пуста.";}
+    }
   }catch(err){
     status("directorsError","Ошибка загрузки директоров: "+err.message);
   }
   }
   $("directorsList").onclick=async e=>{
+  const release=e.target.closest("[data-release-director]");
+  if(release){
+    const schoolId=release.dataset.releaseDirector;
+    try{
+      const sr=doc(db,"schools",schoolId),ss=await getDoc(sr);if(!ss.exists())throw Error("Школа не найдена.");
+      const school=ss.data();if(!school.directorUid)throw Error("У школы уже нет действующего директора.");
+      if(!confirm("Освободить должность директора школы «"+school.name+"»? Бывший директор потеряет доступ к кабинету."))return;
+      const ur=doc(db,"users",school.directorUid),us=await getDoc(ur);if(!us.exists())throw Error("Профиль действующего директора не найден. Освобождение отменено.");
+      const batch=writeBatch(db);
+      batch.update(sr,{director:"Вакансия",phone:"",directorUid:deleteField()});
+      batch.update(ur,{role:"former_director",status:"inactive"});
+      const historyRef=doc(collection(db,"schools",schoolId,"directorHistory"));
+      batch.set(historyRef,{action:"released",directorUid:school.directorUid,directorName:school.director||us.data().name||"—",email:us.data().email||"",phone:school.phone||"",timestamp:new Date().toISOString()});
+      await batch.commit();alert("Должность директора освобождена. История сохранена.");await loadDirectors();await loadDirectorApplicationsAdmin();
+    }catch(err){alert("Не удалось освободить должность: "+err.message);}
+    return;
+  }
   const b=e.target.closest("[data-edit-director]");
   if(!b)return;
 
@@ -1623,8 +1659,8 @@ $("saveGradesButton").addEventListener("click",async()=>{
 
 onAuthStateChanged(auth,async user=>{
   currentUser=user;
-  // Формы самостоятельной регистрации доступны только до входа в систему.
-  $("tabDirectorRegister").hidden=!!user;
+  // Учитель и другие авторизованные кандидаты могут подать заявку на должность директора.
+  $("tabDirectorRegister").hidden=!user;
   $("tabTeacherRegister").hidden=!!user;
   currentRole=null;
   profile=null;
@@ -1685,6 +1721,16 @@ onAuthStateChanged(auth,async user=>{
 
     profile=p.data();
     currentRole=profile.role;
+    $("tabDirectorRegister").hidden=!user || currentRole==="school_director" || currentRole==="platform_admin";
+    if($("directorRegisterForm")){
+      const signedIn=!!user;
+      $("directorPasswordGroup").hidden=signedIn;
+      $("newDirectorPassword").required=!signedIn;
+      $("newDirectorEmail").value=user.email||profile.email||"";
+      $("newDirectorEmail").readOnly=signedIn;
+      if(profile.name)$("newDirectorName").value=profile.name;
+      if(profile.phone)$("newDirectorPhone").value=profile.phone;
+    }
 
     if(currentRole==="platform_admin"){
       $("tabAdmin").hidden=false;
