@@ -6,9 +6,14 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'platform_admin';
     }
     function isSchoolDirector(schoolId) {
-      return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'school_director'
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId;
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId
+        && (
+          !('directorUid' in get(/databases/$(database)/documents/schools/$(schoolId)).data)
+          || get(/databases/$(database)/documents/schools/$(schoolId)).data.directorUid == request.auth.uid
+        );
     }
     function isTeacherOfSchool(schoolId) {
       return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid))
