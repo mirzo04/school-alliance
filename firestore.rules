@@ -69,7 +69,7 @@ service cloud.firestore {
         );
       allow update: if isPlatformAdmin() && (
         (
-          resource.data.role == 'teacher'
+          resource.data.role in ['teacher','former_director']
           && request.resource.data.role == 'school_director'
           && request.resource.data.status == 'active'
           && request.resource.data.keys().hasAll(['role','schoolId','name','email','status'])
