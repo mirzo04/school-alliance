@@ -170,6 +170,18 @@ footer{text-align:center;color:#718096;padding:18px;font-size:13px}@media(max-wi
 
   <hr>
 
+  <h3>Аналитика школы</h3>
+  <p class="muted">Общая успеваемость и средний балл по классам на основе сохранённых оценок от 1 до 10. Данные доступны только для просмотра.</p>
+  <div id="directorAnalyticsSummary" class="stats">
+    <div class="stat"><strong>—</strong>Всего учеников</div>
+    <div class="stat"><strong>—</strong>Выставлено оценок</div>
+    <div class="stat"><strong>—</strong>Средний балл школы</div>
+  </div>
+  <h4>Средний балл по классам</h4>
+  <div id="directorClassAnalytics" class="muted">Загрузка аналитики…</div>
+
+  <hr>
+
   <h3>Заявки учителей</h3>
   <p class="muted">
     Здесь будут отображаться учителя, ожидающие подтверждения.
@@ -793,6 +805,7 @@ async function loadDirectorGradebook(){
     $("directorGradeSubject").onchange=renderDirectorGradebook;
     $("directorGradebookStatus").hidden=true;
     renderDirectorGradebook();
+    renderDirectorAnalytics();
   }catch(err){
     list.textContent="Не удалось загрузить оценки школы.";
     status("directorGradebookStatus","Ошибка чтения электронного журнала: "+err.message);
@@ -839,6 +852,47 @@ function renderDirectorGradebook(){
       '<p>Средний балл: <strong>'+esc(average)+'</strong> · оценок: '+valid.length+'</p>'+
       gradeRows+'</article>';
   }).join("");
+}
+
+
+function renderDirectorAnalytics(){
+  if(currentRole!=="school_director")return;
+  const students=directorGradebookCache.students||[];
+  const grades=directorGradebookCache.grades||[];
+  const validGrades=grades.filter(g=>{
+    const value=Number(g.grade);
+    return Number.isInteger(value)&&value>=1&&value<=10;
+  });
+  const total=validGrades.length;
+  const overall=total
+    ?(validGrades.reduce((sum,g)=>sum+Number(g.grade),0)/total).toLocaleString("ru-RU",{maximumFractionDigits:2})+"/10"
+    :"нет оценок";
+  $("directorAnalyticsSummary").innerHTML=
+    '<div class="stat"><strong>'+students.length+'</strong>Всего учеников</div>'+
+    '<div class="stat"><strong>'+total+'</strong>Выставлено оценок</div>'+
+    '<div class="stat"><strong>'+esc(overall)+'</strong>Средний балл школы</div>';
+
+  const classes=[...new Set(students.map(s=>String(s.className||"").trim()).filter(Boolean))]
+    .sort((a,b)=>a.localeCompare(b,"ru"));
+  if(!classes.length){
+    $("directorClassAnalytics").textContent="Пока нет зарегистрированных классов.";
+    return;
+  }
+  const rows=classes.map(className=>{
+    const classGrades=validGrades.filter(g=>g.className===className);
+    const count=classGrades.length;
+    const average=count
+      ?(classGrades.reduce((sum,g)=>sum+Number(g.grade),0)/count).toLocaleString("ru-RU",{maximumFractionDigits:2})+"/10"
+      :"нет оценок";
+    const studentCount=students.filter(st=>st.className===className).length;
+    return {className,count,average,studentCount,sortAverage:count
+      ?classGrades.reduce((sum,g)=>sum+Number(g.grade),0)/count:-1};
+  }).sort((a,b)=>b.sortAverage-a.sortAverage||a.className.localeCompare(b.className,"ru"));
+  $("directorClassAnalytics").innerHTML=rows.map(row=>
+    '<article class="card"><strong>'+esc(row.className)+'</strong>'+
+    '<p>Средний балл: <strong>'+esc(row.average)+'</strong></p>'+
+    '<p>Ученики: '+row.studentCount+' · Оценки: '+row.count+'</p></article>'
+  ).join("");
 }
 
 async function changeStatus(id,newStatus){
