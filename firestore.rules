@@ -131,7 +131,8 @@ service cloud.firestore {
         && request.resource.data.createdAt is string;
       allow get: if (request.auth != null && request.auth.uid == directorId) || isPlatformAdmin();
       allow list: if isPlatformAdmin();
-      allow update: if isPlatformAdmin() && resource.data.status == 'pending'
+      allow update: if (
+        isPlatformAdmin() && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && (
           request.resource.data.status == 'rejected'
@@ -139,7 +140,40 @@ service cloud.firestore {
             request.resource.data.status == 'approved'
             && getAfter(/databases/$(database)/documents/schools/$(resource.data.schoolId)).data.directorUid == directorId
           )
-        );
+        )
+      ) || (
+        request.auth != null && request.auth.uid == directorId
+        && resource.data.status == 'rejected'
+        && request.resource.data.keys().hasAll(['name','email','phone','schoolId','status','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','email','phone','schoolId','status','createdAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.phone is string
+        && request.resource.data.schoolId is string
+        && exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId))
+        && get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.status == 'approved'
+        && (!('directorUid' in get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data)
+          || get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.directorUid == null)
+        && request.resource.data.createdAt is string
+      ) || (
+        request.auth != null && request.auth.uid == directorId
+        && resource.data.status == 'approved'
+        && get(/databases/$(database)/documents/users/$(directorId)).data.role == 'former_director'
+        && get(/databases/$(database)/documents/users/$(directorId)).data.status == 'inactive'
+        && request.resource.data.keys().hasAll(['name','email','phone','schoolId','status','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','email','phone','schoolId','status','createdAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.phone is string
+        && request.resource.data.schoolId is string
+        && exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId))
+        && get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.status == 'approved'
+        && (!('directorUid' in get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data)
+          || get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.directorUid == null)
+        && request.resource.data.createdAt is string
+      );
       allow delete: if false;
     }
     match /teacherApplications/{teacherId} {
