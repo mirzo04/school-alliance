@@ -730,7 +730,8 @@ await loadAdmin();
             Изменить данные директора
           </button>
           ${s.directorUid?`<button type="button" class="danger" data-release-director="${esc(s.id)}">Освободить должность директора</button>`:
-          `<p class="muted">Должность директора свободна.</p>`}
+          (s.director&&s.director!=="Вакансия"?`<p class="muted">Указан прежний директор без привязки к учётной записи. Перед назначением нового директора требуется сверка профиля.</p>`:
+          `<p class="muted">Должность директора свободна.</p>`)}
           <div class="muted" data-director-history="${esc(s.id)}">История назначений загружается…</div>
         </article>
       `).join("")
