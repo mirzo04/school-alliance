@@ -42,7 +42,8 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/schools/$(schoolId)/students/$(request.resource.data.studentId)).data.name == request.resource.data.studentName;
     }
     match /users/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
+      allow read: if request.auth != null
+        && (request.auth.uid == userId || isPlatformAdmin());
       allow create: if request.resource.data.keys().hasAll(['role','schoolId','name','email','status'])
         && request.resource.data.keys().hasOnly(['role','schoolId','name','email','status'])
         && request.resource.data.status == 'active'
