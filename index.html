@@ -950,9 +950,12 @@ async function loadAttendanceStudents(){
     const [studentsSnap,attendanceSnap]=await Promise.all([
       getDocs(query(collection(db,"schools",profile.schoolId,"students"),where("className","==",className))),
       getDocs(query(collection(db,"schools",profile.schoolId,"attendance"),
-        where("date","==",date),where("className","==",className),where("teacherId","==",currentUser.uid)))
+        where("teacherId","==",currentUser.uid)))
     ]);
-    const existing=new Map(attendanceSnap.docs.map(d=>[d.data().studentId,d.data()]));
+    const existing=new Map(attendanceSnap.docs
+      .map(d=>d.data())
+      .filter(a=>a.date===date&&a.className===className)
+      .map(a=>[a.studentId,a]));
     const students=studentsSnap.docs.map(d=>({id:d.id,...d.data()}))
       .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ru"));
     if(!students.length){
@@ -1016,11 +1019,7 @@ $("saveAttendanceButton").addEventListener("click",async()=>{
 async function loadDirectorAttendance(){
   if(currentRole!=="school_director"||!profile?.schoolId)return;
   try{
-    const [attendanceSnap,teachersSnap]=await Promise.all([
-      getDocs(collection(db,"schools",profile.schoolId,"attendance")),
-      getDocs(collection(db,"schools",profile.schoolId,"teachers"))
-    ]);
-    const teacherNames=new Map(teachersSnap.docs.map(d=>[d.id,d.data().name||"Учитель"]));
+    const attendanceSnap=await getDocs(collection(db,"schools",profile.schoolId,"attendance"));
     const records=attendanceSnap.docs.map(d=>d.data());
     const counts={present:0,absent:0,late:0};
     records.forEach(a=>{if(Object.prototype.hasOwnProperty.call(counts,a.status))counts[a.status]++;});
