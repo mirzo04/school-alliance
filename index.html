@@ -950,11 +950,11 @@ async function loadAttendanceStudents(){
     const [studentsSnap,attendanceSnap]=await Promise.all([
       getDocs(query(collection(db,"schools",profile.schoolId,"students"),where("className","==",className))),
       getDocs(query(collection(db,"schools",profile.schoolId,"attendance"),
-        where("teacherId","==",currentUser.uid)))
+        where("className","==",className)))
     ]);
     const existing=new Map(attendanceSnap.docs
       .map(d=>d.data())
-      .filter(a=>a.date===date&&a.className===className)
+      .filter(a=>a.date===date&&a.className===className&&a.teacherId===currentUser.uid)
       .map(a=>[a.studentId,a]));
     const students=studentsSnap.docs.map(d=>({id:d.id,...d.data()}))
       .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ru"));
