@@ -66,7 +66,29 @@ service cloud.firestore {
             && request.resource.data.email == getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.email
             && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.directorUid == userId)
         );
-      allow update, delete: if false;
+      allow update: if isPlatformAdmin() && (
+        (
+          resource.data.role == 'teacher'
+          && request.resource.data.role == 'school_director'
+          && request.resource.data.status == 'active'
+          && request.resource.data.keys().hasAll(['role','schoolId','name','email','status'])
+          && request.resource.data.keys().hasOnly(['role','schoolId','name','email','status'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role','schoolId','name','email','status'])
+          && existsAfter(/databases/$(database)/documents/directorApplications/$(userId))
+          && getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.status == 'approved'
+          && getAfter(/databases/$(database)/documents/directorApplications/$(userId)).data.schoolId == request.resource.data.schoolId
+          && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.directorUid == userId
+        )
+        ||
+        (
+          resource.data.role == 'school_director'
+          && request.resource.data.role == 'former_director'
+          && request.resource.data.status == 'inactive'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role','status'])
+          && !('directorUid' in getAfter(/databases/$(database)/documents/schools/$(resource.data.schoolId)).data)
+        )
+      );
+      allow delete: if false;
     }
     match /schoolRequests/{requestId} {
       allow create: if request.resource.data.keys().hasAll(['name','type','region','district','address','director','phone','status'])
@@ -105,7 +127,13 @@ service cloud.firestore {
       allow list: if isPlatformAdmin();
       allow update: if isPlatformAdmin() && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && request.resource.data.status in ['approved','rejected'];
+        && (
+          request.resource.data.status == 'rejected'
+          || (
+            request.resource.data.status == 'approved'
+            && getAfter(/databases/$(database)/documents/schools/$(resource.data.schoolId)).data.directorUid == directorId
+          )
+        );
       allow delete: if false;
     }
     match /teacherApplications/{teacherId} {
@@ -139,10 +167,33 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.status == 'approved'
         && request.resource.data.requestId is string
-        && (!('directorUid' in request.resource.data) || request.resource.data.directorUid is string)
-        && (!('directorUid' in resource.data)
-          || resource.data.directorUid == null
-          || request.resource.data.directorUid == resource.data.directorUid);
+        && (
+          (
+            (!('directorUid' in resource.data) || resource.data.directorUid == null)
+            && (
+              !('directorUid' in request.resource.data)
+              || request.resource.data.directorUid == null
+              || (
+                request.resource.data.directorUid is string
+                && existsAfter(/databases/$(database)/documents/directorApplications/$(request.resource.data.directorUid))
+                && getAfter(/databases/$(database)/documents/directorApplications/$(request.resource.data.directorUid)).data.status == 'approved'
+                && getAfter(/databases/$(database)/documents/directorApplications/$(request.resource.data.directorUid)).data.schoolId == schoolId
+              )
+            )
+          )
+          || (
+            resource.data.directorUid is string
+            && request.resource.data.directorUid == resource.data.directorUid
+          )
+          || (
+            resource.data.directorUid is string
+            && !('directorUid' in request.resource.data)
+            && request.resource.data.director == 'Вакансия'
+            && request.resource.data.phone == ''
+            && getAfter(/databases/$(database)/documents/users/$(resource.data.directorUid)).data.role == 'former_director'
+            && getAfter(/databases/$(database)/documents/users/$(resource.data.directorUid)).data.status == 'inactive'
+          )
+        );
       allow delete: if false;
       match /students/{studentId} {
         allow read: if isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId)
@@ -177,11 +228,52 @@ service cloud.firestore {
           && request.resource.data.createdAt is string && request.resource.data.classTeacherOf is list && request.resource.data.classTeacherOf.size() <= 20;
         allow delete: if isSchoolDirector(schoolId);
       }
+      match /directorHistory/{eventId} {
+        allow read: if isPlatformAdmin();
+        allow create: if isPlatformAdmin()
+          && request.resource.data.keys().hasAll(['action','directorUid','directorName','email','phone','timestamp'])
+          && request.resource.data.keys().hasOnly(['action','directorUid','directorName','email','phone','timestamp','applicationId'])
+          && request.resource.data.action in ['appointed','released']
+          && request.resource.data.directorUid is string
+          && request.resource.data.directorName is string
+          && request.resource.data.email is string
+          && request.resource.data.phone is string
+          && request.resource.data.timestamp is string
+          && (!('applicationId' in request.resource.data) || request.resource.data.applicationId is string);
+        allow update, delete: if false;
+      }
       match /grades/{gradeId} {
         allow read: if isPlatformAdmin() || isSchoolDirector(schoolId) || (isTeacherOfSchool(schoolId) && resource.data.teacherId == request.auth.uid);
         allow create: if isTeacherOfSchool(schoolId) && isValidGradeRecord(schoolId);
         allow update: if isTeacherOfSchool(schoolId) && resource.data.teacherId == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['grade','topic','updatedAt']) && isValidGradeRecord(schoolId);
+        allow delete: if false;
+      }
+      match /attendance/{attendanceId} {
+        allow read: if isPlatformAdmin()
+          || isSchoolDirector(schoolId)
+          || (isTeacherOfSchool(schoolId) && canTeachGradeClass(schoolId, resource.data.className));
+        allow create: if isTeacherOfSchool(schoolId)
+          && request.resource.data.schoolId == schoolId
+          && request.resource.data.teacherId == request.auth.uid
+          && canTeachGradeClass(schoolId, request.resource.data.className)
+          && request.resource.data.keys().hasAll(['schoolId','teacherId','studentId','studentName','className','subject','date','status','updatedAt'])
+          && request.resource.data.keys().hasOnly(['schoolId','teacherId','studentId','studentName','className','subject','date','status','updatedAt'])
+          && request.resource.data.status in ['present','absent','late']
+          && exists(/databases/$(database)/documents/schools/$(schoolId)/students/$(request.resource.data.studentId))
+          && get(/databases/$(database)/documents/schools/$(schoolId)/students/$(request.resource.data.studentId)).data.className == request.resource.data.className;
+        allow update: if isTeacherOfSchool(schoolId)
+          && resource.data.teacherId == request.auth.uid
+          && request.resource.data.teacherId == request.auth.uid
+          && request.resource.data.schoolId == schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.studentName == resource.data.studentName
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.subject == resource.data.subject
+          && request.resource.data.date == resource.data.date
+          && canTeachGradeClass(schoolId, resource.data.className)
+          && request.resource.data.status in ['present','absent','late']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']);
         allow delete: if false;
       }
     }
